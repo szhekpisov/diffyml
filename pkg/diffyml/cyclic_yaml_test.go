@@ -34,6 +34,15 @@ func TestCompare_CyclicMapping_ModifiedValue(t *testing.T) {
 	if diffs[0].Type != DiffModified || diffs[0].Path.String() != "a.c" || diffs[0].From != "c" || diffs[0].To != "x" {
 		t.Errorf("unexpected diff: %+v", diffs[0])
 	}
+
+	// Direct exercise of the package-internal compareMappingNodes wrapper with a
+	// non-empty diff result (pins RETURN_ZERO mutation on the wrapper).
+	fromMap := resolveNode(nodeFromYAML(t, string(from))).Content[1]
+	toMap := resolveNode(nodeFromYAML(t, string(to))).Content[1]
+	directDiffs := compareMappingNodes(DiffPath{"a"}, fromMap, toMap, &Options{})
+	if len(directDiffs) != 1 || directDiffs[0].Path.String() != "a.c" {
+		t.Fatalf("expected 1 diff from compareMappingNodes at a.c, got %+v", directDiffs)
+	}
 }
 
 func TestCompare_CyclicSequence(t *testing.T) {
@@ -71,12 +80,28 @@ func TestCompare_CyclicSequence(t *testing.T) {
 		})
 	}
 
-	// Direct exercise of the package-internal unordered wrapper on a cyclic sequence.
+	// Direct exercise of the package-internal unordered wrapper (pins
+	// RETURN_ZERO mutation on the wrapper).
 	t.Run("unordered-wrapper", func(t *testing.T) {
-		fromSeq := resolveNode(nodeFromYAML(t, string(same))).Content[1]
-		toSeq := resolveNode(nodeFromYAML(t, string(same))).Content[1]
-		if diffs := compareSequenceNodesUnordered(DiffPath{"a"}, fromSeq, toSeq, &Options{}); len(diffs) != 0 {
-			t.Fatalf("expected 0 diffs from compareSequenceNodesUnordered, got %d: %+v", len(diffs), diffs)
+		fromSeq := resolveNode(nodeFromYAML(t, "a:\n  - 1\n  - 2\n")).Content[1]
+		toSeq := resolveNode(nodeFromYAML(t, "a:\n  - 2\n  - 3\n")).Content[1]
+		modDiffs := compareSequenceNodesUnordered(DiffPath{"a"}, fromSeq, toSeq, &Options{})
+		if len(modDiffs) != 1 || modDiffs[0].Type != DiffModified || modDiffs[0].Path.String() != "a.0" || modDiffs[0].From != 1 || modDiffs[0].To != 3 {
+			t.Fatalf("expected 1 DiffModified at a.0 from compareSequenceNodesUnordered, got %+v", modDiffs)
+		}
+	})
+
+	// Heterogeneous single-key map list containing a cyclic mapping with a diff
+	// (exercises the heterogeneous unordered branch with non-empty output).
+	t.Run("heterogeneous-modified", func(t *testing.T) {
+		from := []byte("rules:\n  - a: &a\n      x: 1\n      self: *a\n  - b: 1\n")
+		to := []byte("rules:\n  - b: 1\n  - a: &a\n      x: 2\n      self: *a\n")
+		diffs, err := Compare(from, to, nil)
+		if err != nil {
+			t.Fatalf("Compare() returned error: %v", err)
+		}
+		if len(diffs) != 1 || diffs[0].Type != DiffModified || diffs[0].Path.String() != "rules.0.a.x" || diffs[0].From != 1 || diffs[0].To != 2 {
+			t.Fatalf("expected 1 DiffModified at rules.0.a.x, got %+v", diffs)
 		}
 	})
 }

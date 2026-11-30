@@ -334,6 +334,10 @@ func detectK8sOrderChanges(matched map[int]int, from []any, ignoreApiVersion boo
 // pairs. Takes both the node slices (for descent into the comparator) and the
 // cached any view (for K8s metadata extraction).
 func compareMatchedK8sDocs(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool) []Difference {
+	return compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, useToIdx, &nodeCycleSet{})
+}
+
+func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool, cycles *nodeCycleSet) []Difference {
 	var diffs []Difference
 	for fromIdx, toIdx := range matched {
 		fromN := fromNodes[fromIdx]
@@ -350,7 +354,7 @@ func compareMatchedK8sDocs(matched map[int]int, fromNodes, toNodes []*yaml.Node,
 			pathPrefix = DiffPath{fmt.Sprintf("[%d]", docIdx)}
 		}
 
-		nodeDiffs := compareNodes(pathPrefix, fromN, toN, opts)
+		nodeDiffs := compareNodesWithCycles(pathPrefix, fromN, toN, opts, cycles)
 		var docName, docKind string
 		if f, ok := k8sExtractFields(toDoc); ok {
 			docName = f.displayName()
@@ -370,13 +374,13 @@ func compareMatchedK8sDocs(matched map[int]int, fromNodes, toNodes []*yaml.Node,
 // their resource identifier. Materializes the any view itself; prefer
 // compareK8sDocsCached when the caller already has the materialized slices.
 func compareK8sDocs(fromNodes, toNodes []*yaml.Node, opts *Options) []Difference {
-	return compareK8sDocsCached(fromNodes, toNodes, materializeK8sDocs(fromNodes), materializeK8sDocs(toNodes), opts)
+	return compareK8sDocsCached(fromNodes, toNodes, materializeK8sDocs(fromNodes), materializeK8sDocs(toNodes), opts, &nodeCycleSet{})
 }
 
 // compareK8sDocsCached is the cached-view variant of compareK8sDocs. It takes
 // the pre-materialized any slices produced by detectK8sDocsCached so the
 // detect-and-compare path walks each node exactly once.
-func compareK8sDocsCached(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options) []Difference {
+func compareK8sDocsCached(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, cycles *nodeCycleSet) []Difference {
 	var diffs []Difference
 
 	matched, unmatchedFrom, unmatchedTo := matchK8sDocsValues(fromDocs, toDocs, opts)
@@ -390,13 +394,13 @@ func compareK8sDocsCached(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []an
 		}
 	}
 
-	diffs = append(diffs, compareMatchedK8sDocs(matched, fromNodes, toNodes, fromDocs, toDocs, opts, false)...)
+	diffs = append(diffs, compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, false, cycles)...)
 
 	// Rename detection consumes the any view (similarity scoring serializes
 	// each unmatched doc back to YAML bytes).
 	renameMatched, remainingFrom, remainingTo := detectRenames(fromDocs, toDocs, unmatchedFrom, unmatchedTo, opts)
 
-	diffs = append(diffs, compareMatchedK8sDocs(renameMatched, fromNodes, toNodes, fromDocs, toDocs, opts, true)...)
+	diffs = append(diffs, compareMatchedK8sDocsWithCycles(renameMatched, fromNodes, toNodes, fromDocs, toDocs, opts, true, cycles)...)
 
 	for _, fromIdx := range remainingFrom {
 		if fromDocs[fromIdx] == nil {

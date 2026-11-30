@@ -148,9 +148,12 @@ func Compare(from, to []byte, opts *Options) ([]Difference, error) {
 	pathOrder := extractPathOrder(fromNodes, toNodes, opts)
 	var diffs []Difference
 	if opts.Unchanged {
-		diffs = collectUnchangedDocs(fromNodes, toNodes, opts)
+		diffs, err = collectUnchangedDocsChecked(fromNodes, toNodes, opts)
 	} else {
-		diffs = compareDocs(fromNodes, toNodes, opts)
+		diffs, err = compareDocs(fromNodes, toNodes, opts)
+	}
+	if err != nil {
+		return nil, err
 	}
 	sortDiffsWithOrder(diffs, pathOrder)
 
@@ -171,7 +174,8 @@ type pathWalker struct {
 	// aliasSeen tracks alias targets currently being walked to break cycles
 	// (e.g. an anchor whose subtree contains an alias back to itself).
 	// Lazily initialised on first encounter.
-	aliasSeen map[*yaml.Node]bool
+	aliasSeen       map[*yaml.Node]bool
+	aliasExpansions int
 }
 
 // push appends a segment to the running path buffer.
@@ -239,6 +243,10 @@ func (w *pathWalker) walk(n *yaml.Node) {
 		if w.aliasSeen[target] {
 			return
 		}
+		if w.aliasExpansions >= maxAliasExpansions {
+			return
+		}
+		w.aliasExpansions++
 		if w.aliasSeen == nil {
 			w.aliasSeen = make(map[*yaml.Node]bool)
 		}

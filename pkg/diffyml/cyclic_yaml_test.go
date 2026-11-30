@@ -551,30 +551,37 @@ func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 	})
 }
 
-// TestAliasExpansionCap_ExactBoundaries pins the `>=` boundary and `++`
-// counter across nodeCycleSet (both sides, normal and inverse), pathWalker,
-// and nodeToInterfaceImpl.
+// TestAliasExpansionCap_ExactBoundaries pins the literal 10_000 cap, `>=`
+// boundary, `++` counter, and early-return short-circuit across nodeCycleSet
+// (both sides, normal and inverse), pathWalker, and nodeToInterfaceImpl.
 func TestAliasExpansionCap_ExactBoundaries(t *testing.T) {
+	const (
+		wantLimit = 10_000
+		overLimit = 10_001
+	)
+
 	t.Run("compareDocs-exact-boundary", func(t *testing.T) {
-		// Exactly maxAliasExpansions on from side (to side unaliased): allowed.
-		fromAt := buildAliasedMappingPair(maxAliasExpansions, "a", true)
-		toAt := buildAliasedMappingPair(maxAliasExpansions, "b", false)
+		// Exactly 10,000 aliases on from side (to side unaliased): allowed
+		// (pins INTEGER_DECREMENT 10_000 -> 9999).
+		fromAt := buildAliasedMappingPair(wantLimit, "a", true)
+		toAt := buildAliasedMappingPair(wantLimit, "b", false)
 		diffs, err := compareDocs([]*yaml.Node{fromAt}, []*yaml.Node{toAt}, &Options{})
 		if err != nil {
-			t.Fatalf("expected no error at exact limit %d, got %v", maxAliasExpansions, err)
+			t.Fatalf("expected no error at exact limit %d, got %v", wantLimit, err)
 		}
-		if len(diffs) != maxAliasExpansions {
-			t.Fatalf("expected %d diffs at exact limit, got %d", maxAliasExpansions, len(diffs))
+		if len(diffs) != wantLimit {
+			t.Fatalf("expected %d diffs at exact limit, got %d", wantLimit, len(diffs))
 		}
 
-		// maxAliasExpansions+1 on from side only: rejected (pins >= vs > and from-side check).
-		fromOver := buildAliasedMappingPair(maxAliasExpansions+1, "a", true)
-		toPlain := buildAliasedMappingPair(maxAliasExpansions+1, "b", false)
+		// 10,001 aliases on from side only: rejected (pins INTEGER_INCREMENT
+		// 10_000 -> 10001, >= vs >, and from-side check).
+		fromOver := buildAliasedMappingPair(overLimit, "a", true)
+		toPlain := buildAliasedMappingPair(overLimit, "b", false)
 		if _, err := compareDocs([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (from aliased), got %v", err)
 		}
 
-		// maxAliasExpansions+1 on to side only: rejected (pins || vs && and to-side check).
+		// 10,001 aliases on to side only: rejected (pins || vs && and to-side check).
 		if _, err := compareDocs([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (to aliased), got %v", err)
 		}
@@ -590,20 +597,20 @@ func TestAliasExpansionCap_ExactBoundaries(t *testing.T) {
 			)
 		}
 
-		fromAt := buildAliasedMappingPair(maxAliasExpansions, "same", true)
-		toAt := buildAliasedMappingPair(maxAliasExpansions, "same", false)
+		fromAt := buildAliasedMappingPair(wantLimit, "same", true)
+		toAt := buildAliasedMappingPair(wantLimit, "same", false)
 		addDiffKey(fromAt, "1")
 		addDiffKey(toAt, "2")
 		diffs, err := collectUnchangedDocsChecked([]*yaml.Node{fromAt}, []*yaml.Node{toAt}, &Options{Unchanged: true})
 		if err != nil {
-			t.Fatalf("expected no error at exact limit %d in inverse mode, got %v", maxAliasExpansions, err)
+			t.Fatalf("expected no error at exact limit %d in inverse mode, got %v", wantLimit, err)
 		}
-		if len(diffs) != maxAliasExpansions {
-			t.Fatalf("expected %d unchanged entries at exact limit, got %d", maxAliasExpansions, len(diffs))
+		if len(diffs) != wantLimit {
+			t.Fatalf("expected %d unchanged entries at exact limit, got %d", wantLimit, len(diffs))
 		}
 
-		fromOver := buildAliasedMappingPair(maxAliasExpansions+1, "same", true)
-		toPlain := buildAliasedMappingPair(maxAliasExpansions+1, "same", false)
+		fromOver := buildAliasedMappingPair(overLimit, "same", true)
+		toPlain := buildAliasedMappingPair(overLimit, "same", false)
 		addDiffKey(fromOver, "1")
 		addDiffKey(toPlain, "2")
 		if _, err := collectUnchangedDocsChecked([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{Unchanged: true}); !errors.Is(err, ErrAliasExpansionLimit) {
@@ -612,34 +619,62 @@ func TestAliasExpansionCap_ExactBoundaries(t *testing.T) {
 		if _, err := collectUnchangedDocsChecked([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{Unchanged: true}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (to aliased, inverse), got %v", err)
 		}
+
+		// Directly verify collectUnchangedDocs stops emitting entries once the
+		// cap fires (pins BRANCH_IF on `if !cycles.expandAlias() { return nil }`
+		// in collectUnchangedWithCycles).
+		cappedDiffs := collectUnchangedDocs([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{Unchanged: true})
+		if len(cappedDiffs) != wantLimit {
+			t.Fatalf("expected collectUnchangedDocs to stop at %d entries, got %d", wantLimit, len(cappedDiffs))
+		}
 	})
 
 	t.Run("pathWalker-exact-boundary", func(t *testing.T) {
-		m := buildAliasedMappingPair(maxAliasExpansions+1, "v", true)
+		m := buildAliasedMappingPair(overLimit, "v", true)
 		order := extractPathOrder([]*yaml.Node{m}, nil, &Options{})
-		lastAllowed := fmt.Sprintf("k%d", maxAliasExpansions-1)
-		firstBlocked := fmt.Sprintf("k%d", maxAliasExpansions)
+		lastAllowed := fmt.Sprintf("k%d", wantLimit-1)
+		firstBlocked := fmt.Sprintf("k%d", wantLimit)
 		if _, ok := order[lastAllowed]; !ok {
 			t.Errorf("expected %s to be registered in pathOrder at exact limit", lastAllowed)
 		}
 		if _, ok := order[firstBlocked]; ok {
-			t.Errorf("expected %s to be skipped past maxAliasExpansions", firstBlocked)
+			t.Errorf("expected %s to be skipped past %d", firstBlocked, wantLimit)
 		}
 	})
 
-	t.Run("nodeToInterface-exact-boundary", func(t *testing.T) {
-		m := buildAliasedMappingPair(maxAliasExpansions+1, "v", true)
+	t.Run("nodeToInterface-exact-boundary-and-cycle-depth", func(t *testing.T) {
+		m := buildAliasedMappingPair(overLimit, "v", true)
 		om, ok := nodeToInterface(m).(*OrderedMap)
 		if !ok {
 			t.Fatalf("expected *OrderedMap, got %T", nodeToInterface(m))
 		}
-		lastAllowed := fmt.Sprintf("k%d", maxAliasExpansions-1)
-		firstBlocked := fmt.Sprintf("k%d", maxAliasExpansions)
+		lastAllowed := fmt.Sprintf("k%d", wantLimit-1)
+		firstBlocked := fmt.Sprintf("k%d", wantLimit)
 		if om.Values[lastAllowed] != "v" {
 			t.Errorf("expected %s == \"v\" at exact limit, got %v", lastAllowed, om.Values[lastAllowed])
 		}
 		if om.Values[firstBlocked] != nil {
-			t.Errorf("expected %s == nil past maxAliasExpansions, got %v", firstBlocked, om.Values[firstBlocked])
+			t.Errorf("expected %s == nil past %d, got %v", firstBlocked, wantLimit, om.Values[firstBlocked])
+		}
+
+		// A cyclic mapping must break immediately via state.seen (at depth 2)
+		// rather than unrolling up to maxAliasExpansions (pins state.seen check
+		// and insertion in nodeToInterfaceImpl).
+		cyclicRoot := nodeFromYAML(t, "a: &a\n  b: b\n  d: *a\n")
+		cyclicOM, ok := nodeToInterface(cyclicRoot).(*OrderedMap)
+		if !ok {
+			t.Fatalf("expected *OrderedMap for cyclic root")
+		}
+		aMap, ok := cyclicOM.Values["a"].(*OrderedMap)
+		if !ok {
+			t.Fatalf("expected *OrderedMap for a, got %T", cyclicOM.Values["a"])
+		}
+		dMap, ok := aMap.Values["d"].(*OrderedMap)
+		if !ok {
+			t.Fatalf("expected *OrderedMap for a.d, got %T", aMap.Values["d"])
+		}
+		if dMap.Values["d"] != nil {
+			t.Fatalf("expected cycle to break at a.d.d == nil, got %T", dMap.Values["d"])
 		}
 	})
 }

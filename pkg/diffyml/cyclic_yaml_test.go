@@ -13,6 +13,8 @@ import (
 
 const cyclicTestTimeout = 2 * time.Second
 
+// compareWithTimeout runs Compare in a worker goroutine and returns its result
+// over a buffered channel so all testing.T assertions stay on the test goroutine.
 func compareWithTimeout(t *testing.T, from, to []byte, opts *Options) ([]Difference, error) {
 	t.Helper()
 	type result struct {
@@ -33,17 +35,38 @@ func compareWithTimeout(t *testing.T, from, to []byte, opts *Options) ([]Differe
 	}
 }
 
-func runWithTimeout(t *testing.T, label string, fn func()) {
+func deepEqualNodesWithTimeout(t *testing.T, fromN, toN *yaml.Node, opts *Options) bool {
 	t.Helper()
-	done := make(chan struct{})
+	ch := make(chan bool, 1)
 	go func() {
-		defer close(done)
-		fn()
+		ch <- deepEqualNodes(fromN, toN, opts)
 	}()
 	select {
-	case <-done:
+	case got := <-ch:
+		return got
 	case <-time.After(cyclicTestTimeout):
-		t.Fatalf("%s timed out after %v (possible infinite loop or exponential blowup)", label, cyclicTestTimeout)
+		t.Fatalf("deepEqualNodes() timed out after %v (possible infinite loop or exponential blowup)", cyclicTestTimeout)
+		return false
+	}
+}
+
+func parseWithOrderWithTimeout(t *testing.T, content []byte) ([]any, error) {
+	t.Helper()
+	type result struct {
+		docs []any
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		docs, err := ParseWithOrder(content)
+		ch <- result{docs, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.docs, r.err
+	case <-time.After(cyclicTestTimeout):
+		t.Fatalf("ParseWithOrder() timed out after %v", cyclicTestTimeout)
+		return nil, nil
 	}
 }
 
@@ -91,11 +114,40 @@ func generateBillionLaughsYAML(levels int, leaf int) []byte {
 	return []byte(b.String())
 }
 
-// buildAliasedMappingPair constructs a MappingNode with count keys ("k0".."k{count-1}")
-// where each value is an AliasNode pointing to a shared scalar target (if aliased)
-// or a plain ScalarNode (if !aliased).
-func buildAliasedMappingPair(count int, val string, aliased bool) *yaml.Node {
-	target := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
+// generateFanoutBombYAML builds a compact (~420-byte) high-fanout alias bomb
+// (10x fanout per level) that would blow up memory if repeated nodeToInterface
+// calls each received a fresh expansion budget.
+func generateFanoutBombYAML(levels int) []byte {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [1,1,1,1,1,1,1,1,1,1]\n")
+	for i := 1; i <= levels; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
+		for j := range 10 {
+			if j > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, "*a%d", i-1)
+		}
+		b.WriteString("]\n")
+	}
+	return []byte(b.String())
+}
+
+// buildContainerAliasedMapping constructs a MappingNode with count keys
+// ("k0".."k{count-1}") where each value is an AliasNode pointing to a shared
+// MappingNode target (if aliased) or a plain MappingNode (if !aliased).
+func buildContainerAliasedMapping(count int, val string, aliased bool) *yaml.Node {
+	makeLeafMap := func() *yaml.Node {
+		return &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "v"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: val},
+			},
+		}
+	}
+	target := makeLeafMap()
 	content := make([]*yaml.Node, 0, count*2)
 	for i := range count {
 		k := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("k%d", i)}
@@ -103,7 +155,7 @@ func buildAliasedMappingPair(count int, val string, aliased bool) *yaml.Node {
 		if aliased {
 			v = &yaml.Node{Kind: yaml.AliasNode, Alias: target}
 		} else {
-			v = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
+			v = makeLeafMap()
 		}
 		content = append(content, k, v)
 	}
@@ -147,6 +199,85 @@ func TestCompare_CyclicMapping_ModifiedValue(t *testing.T) {
 	directDiffs := compareMappingNodes(DiffPath{"a"}, fromMap, toMap, &Options{})
 	if len(directDiffs) != 1 || directDiffs[0].Path.String() != "a.c" {
 		t.Fatalf("expected 1 diff from compareMappingNodes at a.c, got %+v", directDiffs)
+	}
+}
+
+// TestCompare_CyclicEqualCache_OrderIndependent verifies that a container pair
+// whose comparison returned 0 diffs only because a cycle was cut at a higher
+// active ancestor is NOT cached in `equal` — preventing order-dependent missing
+// diffs when that ancestor later differs.
+func TestCompare_CyclicEqualCache_OrderIndependent(t *testing.T) {
+	// Case 1: ChrootListToDocuments with items: [*A, *X] vs [*X, *A] where A
+	// has child &X { back: *A } BEFORE its differing key `diff`.
+	buildDoc := func(order string, diffVal int) []byte {
+		return []byte(fmt.Sprintf(`defs:
+  a: &A
+    child: &X
+      back: *A
+    diff: %d
+items: %s
+`, diffVal, order))
+	}
+
+	opts := &Options{Chroot: "items", ChrootListToDocuments: true}
+	for _, order := range []string{"[*A, *X]", "[*X, *A]"} {
+		t.Run("chroot-order/"+order, func(t *testing.T) {
+			diffs, err := compareWithTimeout(t, buildDoc(order, 1), buildDoc(order, 2), opts)
+			if err != nil {
+				t.Fatalf("Compare() returned error: %v", err)
+			}
+			docDiffs := make(map[int]int)
+			for _, d := range diffs {
+				docDiffs[d.DocumentIndex]++
+			}
+			if docDiffs[0] == 0 || docDiffs[1] == 0 {
+				t.Fatalf("order %s: expected diffs in BOTH documents 0 and 1, got %+v", order, diffs)
+			}
+		})
+	}
+
+	// Case 2: 3-level nested cycle (A -> B -> C) where C cuts back to BOTH A
+	// (depth 1) and B (depth 2) in either order, and A differs after B.
+	// B (depth 2) must inherit C's shallowest cut (depth 1 < 2) and NOT be
+	// cached in `equal`, so sibling `extra: *B` still reports the diff.
+	for _, tc := range []struct {
+		name  string
+		cBody string
+	}{
+		{"cut-A-then-B", "r1: *A\n        r2: *B"},
+		{"cut-B-then-A", "r1: *B\n        r2: *A"},
+	} {
+		t.Run("lowlink-3level/"+tc.name, func(t *testing.T) {
+			makeYAML := func(v int) []byte {
+				return []byte(fmt.Sprintf(`root:
+  a: &A
+    b: &B
+      c: &C
+        %s
+      d: &D
+        r: *B
+    diff: %d
+  extra: *B
+`, tc.cBody, v))
+			}
+			diffs, err := compareWithTimeout(t, makeYAML(1), makeYAML(2), nil)
+			if err != nil {
+				t.Fatalf("Compare() returned error: %v", err)
+			}
+			var sawA, sawExtra bool
+			for _, d := range diffs {
+				p := d.Path.String()
+				if strings.HasPrefix(p, "root.a.") {
+					sawA = true
+				}
+				if strings.HasPrefix(p, "root.extra.") {
+					sawExtra = true
+				}
+			}
+			if !sawA || !sawExtra {
+				t.Fatalf("expected diffs under both root.a and root.extra, got %+v", diffs)
+			}
+		})
 	}
 }
 
@@ -237,17 +368,37 @@ func TestCompare_CyclicSequence_UnorderedAndUnidentifiedMatching(t *testing.T) {
 	})
 
 	// A cyclic list item must NOT falsely match a finite nil-terminated item
-	// that happens to look identical after nodeToInterface's cycle truncation.
+	// on either side (pins both halves of indexedNodesHaveAlias(from) || indexedNodesHaveAlias(to)).
 	t.Run("ignore-order-cyclic-vs-finite-nil-not-equal", func(t *testing.T) {
-		from := []byte("items:\n  - a: &a\n      b: 1\n      d: *a\n  - extra: 1\n")
-		to := []byte("items:\n  - a:\n      b: 1\n      d:\n        b: 1\n        d: null\n")
+		cyclicSide := []byte("items:\n  - a: &a\n      b: 1\n      d: *a\n  - extra: 1\n")
+		finiteSide := []byte("items:\n  - a:\n      b: 1\n      d:\n        b: 1\n        d: null\n")
 
-		diffs, err := compareWithTimeout(t, from, to, &Options{IgnoreOrderChanges: true})
+		diffs, err := compareWithTimeout(t, cyclicSide, finiteSide, &Options{IgnoreOrderChanges: true})
 		if err != nil {
-			t.Fatalf("Compare() returned error: %v", err)
+			t.Fatalf("Compare(from cyclic) returned error: %v", err)
 		}
 		if len(diffs) < 2 {
-			t.Fatalf("expected diffs for both cyclic-vs-finite mismatch and removed extra, got %+v", diffs)
+			t.Fatalf("expected diffs for cyclic-vs-finite mismatch and removed extra, got %+v", diffs)
+		}
+
+		revDiffs, err := compareWithTimeout(t, finiteSide, cyclicSide, &Options{IgnoreOrderChanges: true})
+		if err != nil {
+			t.Fatalf("Compare(to cyclic) returned error: %v", err)
+		}
+		if len(revDiffs) < 2 {
+			t.Fatalf("expected diffs for finite-vs-cyclic mismatch and added extra, got %+v", revDiffs)
+		}
+
+		// Both sides consist solely of top-level AliasNode items (pins
+		// `n.Kind == yaml.AliasNode` against `!=` in nodeHasAlias).
+		aliasOnlyCyclic := []byte("def: &a\n  b: 1\n  d: *a\nitems:\n  - *a\n")
+		aliasOnlyFinite := []byte("def: &f\n  b: 1\n  d:\n    b: 1\n    d: null\nitems:\n  - *f\n")
+		aliasDiffs, err := compareWithTimeout(t, aliasOnlyCyclic, aliasOnlyFinite, &Options{IgnoreOrderChanges: true, Chroot: "items"})
+		if err != nil {
+			t.Fatalf("Compare(alias-only items) returned error: %v", err)
+		}
+		if len(aliasDiffs) == 0 {
+			t.Fatalf("expected diffs for alias-only cyclic vs finite list items, got 0")
 		}
 	})
 
@@ -440,8 +591,8 @@ func TestCompare_CyclicYAML_MutuallyNested(t *testing.T) {
 
 func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 	// Identical 16-anchor mapping clique: without equal-pair memoization this
-	// explores >32k simple paths and trips maxAliasExpansions. With memoization
-	// it finishes in <1ms with 0 diffs and no error.
+	// explores >32k simple paths and trips the budget. With memoization (and
+	// node-level K8s pre-check) it finishes in <1ms with 0 diffs and no error.
 	t.Run("identical-mapping-clique", func(t *testing.T) {
 		doc := generateCyclicMappingClique(16, 0)
 		for _, tc := range []struct {
@@ -462,10 +613,17 @@ func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 			})
 		}
 
-		// Inverse mode collapses wholly-equal clique via non-clearing nodeVisitedSet.
-		invDiffs, err := compareWithTimeout(t, doc, doc, &Options{Unchanged: true})
+		// Inverse mode must materialize the collapsed value into From/To:
+		// a 16-anchor clique cannot be materialized within the shared budget, so
+		// it returns ErrAliasExpansionLimit rather than silent nils (Finding #3),
+		// while a smaller 8-anchor identical clique collapses cleanly.
+		if _, err := compareWithTimeout(t, doc, doc, &Options{Unchanged: true}); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit when materializing 16-anchor clique in --unchanged, got %v", err)
+		}
+		smallClique := generateCyclicMappingClique(8, 0)
+		invDiffs, err := compareWithTimeout(t, smallClique, smallClique, &Options{Unchanged: true})
 		if err != nil {
-			t.Fatalf("Compare(--unchanged) returned error: %v", err)
+			t.Fatalf("Compare(--unchanged, 8-anchor clique) returned error: %v", err)
 		}
 		if len(invDiffs) != 1 || invDiffs[0].Type != DiffUnchanged || invDiffs[0].Path.String() != "" {
 			t.Fatalf("expected 1 collapsed root DiffUnchanged, got %d", len(invDiffs))
@@ -484,13 +642,11 @@ func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 			t.Fatalf("expected 0 diffs for identical sequence clique, got %d", len(diffs))
 		}
 
-		runWithTimeout(t, "deepEqualNodes(sequence-clique)", func() {
-			n1 := resolveNode(nodeFromYAML(t, string(doc)))
-			n2 := resolveNode(nodeFromYAML(t, string(doc)))
-			if !deepEqualNodes(n1, n2, &Options{}) {
-				t.Error("expected deepEqualNodes to return true for identical sequence clique")
-			}
-		})
+		n1 := resolveNode(nodeFromYAML(t, string(doc)))
+		n2 := resolveNode(nodeFromYAML(t, string(doc)))
+		if !deepEqualNodesWithTimeout(t, n1, n2, &Options{}) {
+			t.Error("expected deepEqualNodes to return true for identical sequence clique")
+		}
 	})
 
 	// Modified 16-anchor clique would emit >65k diffs without an alias expansion
@@ -529,9 +685,9 @@ func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 		}
 	})
 
-	// Billion-laughs 20-level binary DAG (~500 bytes, 2^20 leaves): extractPathOrder,
-	// nodeToInterface, and Compare (default + DetectKubernetes) must all stay
-	// bounded in time and memory.
+	// Billion-laughs 20-level binary DAG (~500 bytes, 2^20 leaves): Compare and
+	// ParseWithOrder must stay bounded and return ErrAliasExpansionLimit rather
+	// than OOMing or returning silent nils.
 	t.Run("billion-laughs-bounded", func(t *testing.T) {
 		from := generateBillionLaughsYAML(20, 1)
 		to := generateBillionLaughsYAML(20, 2)
@@ -548,133 +704,305 @@ func TestCompare_CrossLinkedCyclicCliquesAndAliasBombs(t *testing.T) {
 		if !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit for modified billion-laughs, got %v", err)
 		}
+
+		if _, err := parseWithOrderWithTimeout(t, from); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ParseWithOrder to return ErrAliasExpansionLimit, got %v", err)
+		}
+	})
+
+	// Shared budget across repeated nodeToInterface emissions (Finding #3 & #4):
+	// a ~420-byte fanout bomb removed across many keys must hit the single
+	// shared Compare budget and return ErrAliasExpansionLimit instead of
+	// allocating hundreds of megabytes or emitting silent nils.
+	t.Run("shared-budget-fanout-bomb-removals", func(t *testing.T) {
+		bomb := generateFanoutBombYAML(5)
+		_, err := compareWithTimeout(t, bomb, []byte("{}\n"), nil)
+		if !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit for removed fanout bomb, got %v", err)
+		}
 	})
 }
 
-// TestAliasExpansionCap_ExactBoundaries pins the literal 10_000 cap, `>=`
-// boundary, `++` counter, and early-return short-circuit across nodeCycleSet
-// (both sides, normal and inverse), pathWalker, and nodeToInterfaceImpl.
-func TestAliasExpansionCap_ExactBoundaries(t *testing.T) {
-	const (
-		wantLimit = 10_000
-		overLimit = 10_001
-	)
+// TestCompare_LargeValidAliasFilesSucceed verifies that valid non-cyclic files
+// with >10,000 scalar or container alias references succeed and preserve
+// document path ordering (Findings #2 & #5).
+func TestCompare_LargeValidAliasFilesSucceed(t *testing.T) {
+	t.Run("10001-scalar-aliases-and-tail-order", func(t *testing.T) {
+		build := func(tailPrefix string) []byte {
+			var b strings.Builder
+			b.WriteString("s: &s hello\nitems:\n")
+			for range 10_001 {
+				b.WriteString("  - *s\n")
+			}
+			b.WriteString("tail:\n")
+			for i := 1; i <= 11; i++ {
+				fmt.Fprintf(&b, "  \"%d\": %s-%d\n", i, tailPrefix, i)
+			}
+			return []byte(b.String())
+		}
+		from := build("old")
+		to := build("new")
 
-	t.Run("compareDocs-exact-boundary", func(t *testing.T) {
-		// Exactly 10,000 aliases on from side (to side unaliased): allowed
-		// (pins INTEGER_DECREMENT 10_000 -> 9999).
-		fromAt := buildAliasedMappingPair(wantLimit, "a", true)
-		toAt := buildAliasedMappingPair(wantLimit, "b", false)
-		diffs, err := compareDocs([]*yaml.Node{fromAt}, []*yaml.Node{toAt}, &Options{})
+		// Identical file succeeds.
+		diffs, err := compareWithTimeout(t, from, from, nil)
 		if err != nil {
-			t.Fatalf("expected no error at exact limit %d, got %v", wantLimit, err)
+			t.Fatalf("Compare(identical 10001 scalar aliases) failed: %v", err)
 		}
-		if len(diffs) != wantLimit {
-			t.Fatalf("expected %d diffs at exact limit, got %d", wantLimit, len(diffs))
-		}
-
-		// 10,001 aliases on from side only: rejected (pins INTEGER_INCREMENT
-		// 10_000 -> 10001, >= vs >, and from-side check).
-		fromOver := buildAliasedMappingPair(overLimit, "a", true)
-		toPlain := buildAliasedMappingPair(overLimit, "b", false)
-		if _, err := compareDocs([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{}); !errors.Is(err, ErrAliasExpansionLimit) {
-			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (from aliased), got %v", err)
+		if len(diffs) != 0 {
+			t.Fatalf("expected 0 diffs, got %d", len(diffs))
 		}
 
-		// 10,001 aliases on to side only: rejected (pins || vs && and to-side check).
-		if _, err := compareDocs([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{}); !errors.Is(err, ErrAliasExpansionLimit) {
-			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (to aliased), got %v", err)
-		}
-	})
-
-	t.Run("collectUnchangedDocsChecked-exact-boundary", func(t *testing.T) {
-		// Build two mappings that differ at a trailing key so collectUnchanged
-		// descends into all aliased keys instead of collapsing at the root.
-		addDiffKey := func(m *yaml.Node, val string) {
-			m.Content = append(m.Content,
-				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "diff"},
-				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val},
-			)
-		}
-
-		fromAt := buildAliasedMappingPair(wantLimit, "same", true)
-		toAt := buildAliasedMappingPair(wantLimit, "same", false)
-		addDiffKey(fromAt, "1")
-		addDiffKey(toAt, "2")
-		diffs, err := collectUnchangedDocsChecked([]*yaml.Node{fromAt}, []*yaml.Node{toAt}, &Options{Unchanged: true})
+		// Modified tail preserves document order ("1", "2", ..., "10", "11")
+		// instead of falling back to lexicographic ("1", "10", "11", "2").
+		diffs, err = compareWithTimeout(t, from, to, nil)
 		if err != nil {
-			t.Fatalf("expected no error at exact limit %d in inverse mode, got %v", wantLimit, err)
+			t.Fatalf("Compare(modified 10001 scalar aliases) failed: %v", err)
 		}
-		if len(diffs) != wantLimit {
-			t.Fatalf("expected %d unchanged entries at exact limit, got %d", wantLimit, len(diffs))
+		if len(diffs) != 11 {
+			t.Fatalf("expected 11 tail diffs, got %d", len(diffs))
 		}
-
-		fromOver := buildAliasedMappingPair(overLimit, "same", true)
-		toPlain := buildAliasedMappingPair(overLimit, "same", false)
-		addDiffKey(fromOver, "1")
-		addDiffKey(toPlain, "2")
-		if _, err := collectUnchangedDocsChecked([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{Unchanged: true}); !errors.Is(err, ErrAliasExpansionLimit) {
-			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (from aliased, inverse), got %v", err)
-		}
-		if _, err := collectUnchangedDocsChecked([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{Unchanged: true}); !errors.Is(err, ErrAliasExpansionLimit) {
-			t.Fatalf("expected ErrAliasExpansionLimit at limit+1 (to aliased, inverse), got %v", err)
+		for i, d := range diffs {
+			want := fmt.Sprintf("tail.%d", i+1)
+			if d.Path.String() != want {
+				t.Fatalf("diff[%d] path = %q, want %q (document order broken)", i, d.Path.String(), want)
+			}
 		}
 
-		// Directly verify collectUnchangedDocs stops emitting entries once the
-		// cap fires (pins BRANCH_IF on `if !cycles.expandAlias() { return nil }`
-		// in collectUnchangedWithCycles).
-		cappedDiffs := collectUnchangedDocs([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{Unchanged: true})
-		if len(cappedDiffs) != wantLimit {
-			t.Fatalf("expected collectUnchangedDocs to stop at %d entries, got %d", wantLimit, len(cappedDiffs))
+		// ParseWithOrder also succeeds without error.
+		if _, err := parseWithOrderWithTimeout(t, from); err != nil {
+			t.Fatalf("ParseWithOrder(10001 scalar aliases) failed: %v", err)
 		}
 	})
 
-	t.Run("pathWalker-exact-boundary", func(t *testing.T) {
-		m := buildAliasedMappingPair(overLimit, "v", true)
-		order := extractPathOrder([]*yaml.Node{m}, nil, &Options{})
-		lastAllowed := fmt.Sprintf("k%d", wantLimit-1)
-		firstBlocked := fmt.Sprintf("k%d", wantLimit)
-		if _, ok := order[lastAllowed]; !ok {
-			t.Errorf("expected %s to be registered in pathOrder at exact limit", lastAllowed)
+	t.Run("10001-container-aliases-succeed", func(t *testing.T) {
+		from := buildContainerAliasedMapping(10_001, "a", true)
+		to := buildContainerAliasedMapping(10_001, "b", false)
+		diffs, err := compareDocs([]*yaml.Node{from}, []*yaml.Node{to}, &Options{})
+		if err != nil {
+			t.Fatalf("expected 10,001 valid container aliases to succeed, got %v", err)
 		}
-		if _, ok := order[firstBlocked]; ok {
-			t.Errorf("expected %s to be skipped past %d", firstBlocked, wantLimit)
+		if len(diffs) != 10_001 {
+			t.Fatalf("expected 10,001 diffs, got %d", len(diffs))
+		}
+	})
+}
+
+// TestAliasBudget_UnitAndBoundaries pins aliasBudget sizing (floor 10_000 and
+// 4x AST scaling), consume() boundary, short-circuit on exceeded budget, and
+// node-level K8s detection branches.
+func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
+	t.Run("budget-sizing-and-consume-boundary", func(t *testing.T) {
+		if got := countASTNodes(nil); got != 0 {
+			t.Errorf("countASTNodes(nil) = %d, want 0", got)
+		}
+
+		small := nodeFromYAML(t, "a: 1\n")
+		if got := countASTNodes(small); got != 4 {
+			t.Errorf("countASTNodes(small) = %d, want 4", got)
+		}
+		if got := newAliasBudget([]*yaml.Node{small}).limit; got != 10_000 {
+			t.Errorf("small AST budget limit = %d, want 10000", got)
+		}
+
+		// Large AST (>2500 nodes) scales at 4x AST node count.
+		large := buildContainerAliasedMapping(1_500, "x", true) // >3000 nodes
+		wantLarge := countASTNodes(large) * 4
+		if got := newAliasBudget([]*yaml.Node{large}).limit; got != wantLarge {
+			t.Errorf("large AST budget limit = %d, want %d", got, wantLarge)
+		}
+
+		b := &aliasBudget{limit: 2}
+		if !b.consume() || !b.consume() || b.exceeded {
+			t.Fatalf("first 2 consume() calls should succeed without exceeded")
+		}
+		if b.consume() || !b.exceeded {
+			t.Fatalf("3rd consume() call should fail and set exceeded")
 		}
 	})
 
-	t.Run("nodeToInterface-exact-boundary-and-cycle-depth", func(t *testing.T) {
-		m := buildAliasedMappingPair(overLimit, "v", true)
-		om, ok := nodeToInterface(m).(*OrderedMap)
-		if !ok {
-			t.Fatalf("expected *OrderedMap, got %T", nodeToInterface(m))
+	t.Run("short-circuit-when-budget-already-exceeded", func(t *testing.T) {
+		from := nodeFromYAML(t, "a: 1\n")
+		to := nodeFromYAML(t, "a: 2\n")
+		exceeded := &aliasBudget{limit: 1, used: 1, exceeded: true}
+
+		if diffs := compareNodesWithCycles(DiffPath{}, from, to, &Options{}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
+			t.Errorf("expected nil from compareNodesWithCycles on exceeded budget, got %+v", diffs)
 		}
-		lastAllowed := fmt.Sprintf("k%d", wantLimit-1)
-		firstBlocked := fmt.Sprintf("k%d", wantLimit)
-		if om.Values[lastAllowed] != "v" {
-			t.Errorf("expected %s == \"v\" at exact limit, got %v", lastAllowed, om.Values[lastAllowed])
+		if diffs := collectUnchangedWithCycles(DiffPath{}, from, from, &Options{Unchanged: true}, false, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
+			t.Errorf("expected nil from collectUnchangedWithCycles on exceeded budget, got %+v", diffs)
 		}
-		if om.Values[firstBlocked] != nil {
-			t.Errorf("expected %s == nil past %d, got %v", firstBlocked, wantLimit, om.Values[firstBlocked])
+		if got := nodeToInterfaceWithBudget(from, exceeded); got != nil {
+			t.Errorf("expected nil from nodeToInterfaceWithBudget on exceeded budget, got %v", got)
+		}
+
+		// K8s docs whose materialization exceeds the shared budget must short-circuit.
+		k8sA := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\ndata:\n  x: 1\n")
+		k8sB := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\ndata:\n  x: 2\n")
+		if diffs := compareDocsWithCycles([]*yaml.Node{k8sA}, []*yaml.Node{k8sB}, &Options{DetectKubernetes: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
+			t.Errorf("expected nil from compareDocsWithCycles on exceeded K8s budget, got %+v", diffs)
+		}
+		if diffs := compareDocsWithCycles([]*yaml.Node{k8sA}, nil, &Options{DetectKubernetes: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
+			t.Errorf("expected nil from compareDocsWithCycles (unmatched K8s doc) on exceeded budget, got %+v", diffs)
+		}
+		if diffs := collectUnchangedDocsWithCycles([]*yaml.Node{k8sA}, []*yaml.Node{k8sA}, &Options{DetectKubernetes: true, Unchanged: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
+			t.Errorf("expected nil from collectUnchangedDocsWithCycles on exceeded K8s budget, got %+v", diffs)
+		}
+	})
+
+	t.Run("compareDocsWithBudget-asymmetric-container-alias-cap", func(t *testing.T) {
+		fromOver := buildContainerAliasedMapping(3, "a", true)
+		toPlain := buildContainerAliasedMapping(3, "b", false)
+		if _, err := compareDocsWithBudget([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit (from aliased), got %v", err)
+		}
+		if _, err := compareDocsWithBudget([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit (to aliased), got %v", err)
+		}
+
+		// Inverse mode cap on container aliases (both sides).
+		fromSame := buildContainerAliasedMapping(3, "same", true)
+		toSame := buildContainerAliasedMapping(3, "same", false)
+		fromSame.Content = append(fromSame.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "diff"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "1"},
+		)
+		toSame.Content = append(toSame.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "diff"},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "2"},
+		)
+		if _, err := collectUnchangedDocsWithBudget([]*yaml.Node{fromSame}, []*yaml.Node{toSame}, &Options{Unchanged: true}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit (inverse, from aliased), got %v", err)
+		}
+		if _, err := collectUnchangedDocsWithBudget([]*yaml.Node{toSame}, []*yaml.Node{fromSame}, &Options{Unchanged: true}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Fatalf("expected ErrAliasExpansionLimit (inverse, to aliased), got %v", err)
+		}
+	})
+
+	t.Run("pathWalker-and-nodeToInterface-container-alias-cap-and-cycle-depth", func(t *testing.T) {
+		m := buildContainerAliasedMapping(3, "v", true)
+		w := pathWalker{
+			pathOrder: make(map[string]int),
+			opts:      &Options{},
+			buf:       make([]byte, 0, 64),
+			lengths:   make([]int, 0, 8),
+			budget:    &aliasBudget{limit: 2},
+		}
+		w.walk(m)
+		if _, ok := w.pathOrder["k1.v"]; !ok {
+			t.Errorf("expected k1.v registered within limit=2")
+		}
+		if _, ok := w.pathOrder["k2.v"]; ok {
+			t.Errorf("expected k2.v skipped past limit=2")
+		}
+
+		b := &aliasBudget{limit: 2}
+		om, ok := nodeToInterfaceWithBudget(m, b).(*OrderedMap)
+		if !ok || !b.exceeded {
+			t.Fatalf("expected *OrderedMap with budget.exceeded=true, got %T exceeded=%v", om, b.exceeded)
+		}
+		if om.Values["k1"] == nil || om.Values["k2"] != nil {
+			t.Errorf("expected k1 materialized and k2 stopped at limit=2, got k1=%v k2=%v", om.Values["k1"], om.Values["k2"])
 		}
 
 		// A cyclic mapping must break immediately via state.seen (at depth 2)
-		// rather than unrolling up to maxAliasExpansions (pins state.seen check
-		// and insertion in nodeToInterfaceImpl).
+		// rather than unrolling up to budget.limit.
 		cyclicRoot := nodeFromYAML(t, "a: &a\n  b: b\n  d: *a\n")
-		cyclicOM, ok := nodeToInterface(cyclicRoot).(*OrderedMap)
-		if !ok {
-			t.Fatalf("expected *OrderedMap for cyclic root")
-		}
-		aMap, ok := cyclicOM.Values["a"].(*OrderedMap)
-		if !ok {
-			t.Fatalf("expected *OrderedMap for a, got %T", cyclicOM.Values["a"])
-		}
-		dMap, ok := aMap.Values["d"].(*OrderedMap)
-		if !ok {
-			t.Fatalf("expected *OrderedMap for a.d, got %T", aMap.Values["d"])
-		}
+		cyclicOM := nodeToInterface(cyclicRoot).(*OrderedMap)
+		aMap := cyclicOM.Values["a"].(*OrderedMap)
+		dMap := aMap.Values["d"].(*OrderedMap)
 		if dMap.Values["d"] != nil {
 			t.Fatalf("expected cycle to break at a.d.d == nil, got %T", dMap.Values["d"])
+		}
+
+		// isContainerNode must accept MappingNode and SequenceNode only, and
+		// reject nil and ScalarNode. Scalar aliases must not consume budget;
+		// sequence aliases must consume budget in both walkers.
+		if isContainerNode(nil) || isContainerNode(&yaml.Node{Kind: yaml.ScalarNode}) {
+			t.Error("expected nil and ScalarNode to not be container nodes")
+		}
+		if !isContainerNode(&yaml.Node{Kind: yaml.MappingNode}) || !isContainerNode(&yaml.Node{Kind: yaml.SequenceNode}) {
+			t.Error("expected MappingNode and SequenceNode to be container nodes")
+		}
+
+		scalarAliased := nodeFromYAML(t, "s: &s hi\na: *s\nb: *s\nc: *s\n")
+		zeroBudget := &aliasBudget{limit: 0}
+		if got := nodeToInterfaceWithBudget(scalarAliased, zeroBudget); got == nil || zeroBudget.exceeded || zeroBudget.used != 0 {
+			t.Errorf("scalar aliases should not consume budget: got=%v exceeded=%v used=%d", got, zeroBudget.exceeded, zeroBudget.used)
+		}
+		wScalar := pathWalker{
+			pathOrder: make(map[string]int),
+			opts:      &Options{},
+			buf:       make([]byte, 0, 64),
+			lengths:   make([]int, 0, 8),
+			budget:    &aliasBudget{limit: 0},
+		}
+		wScalar.walk(scalarAliased)
+		if _, ok := wScalar.pathOrder["c"]; !ok || wScalar.budget.exceeded {
+			t.Errorf("scalar aliases should not trip pathWalker budget: ok=%v exceeded=%v", ok, wScalar.budget.exceeded)
+		}
+
+		seqAliased := nodeFromYAML(t, "s: &s [1]\nk0: *s\nk1: *s\nk2: *s\n")
+		bSeq := &aliasBudget{limit: 2}
+		seqOM, ok := nodeToInterfaceWithBudget(seqAliased, bSeq).(*OrderedMap)
+		if !ok || !bSeq.exceeded || seqOM.Values["k1"] == nil || seqOM.Values["k2"] != nil {
+			t.Errorf("sequence aliases should enforce budget=2: ok=%v exceeded=%v k1=%v k2=%v", ok, bSeq.exceeded, seqOM.Values["k1"], seqOM.Values["k2"])
+		}
+		wSeq := pathWalker{
+			pathOrder: make(map[string]int),
+			opts:      &Options{},
+			buf:       make([]byte, 0, 64),
+			lengths:   make([]int, 0, 8),
+			budget:    &aliasBudget{limit: 2},
+		}
+		wSeq.walk(seqAliased)
+		if _, ok := wSeq.pathOrder["k1.0"]; !ok {
+			t.Errorf("expected sequence alias k1.0 registered within limit=2")
+		}
+		if _, ok := wSeq.pathOrder["k2.0"]; ok {
+			t.Errorf("expected sequence alias k2.0 skipped past limit=2")
+		}
+	})
+
+	t.Run("unordered-matching-asymmetric-alias-vs-non-alias", func(t *testing.T) {
+		// One side has a cyclic alias; the other side has NO aliases at all
+		// and matches nodeToInterface's finite nil-truncated shape. Both
+		// directions must take the cycle-safe path and report a diff.
+		cyclic := []byte("items:\n  - &a\n    b: 1\n    d: *a\n")
+		finiteNoAlias := []byte("items:\n  - b: 1\n    d:\n      b: 1\n      d: null\n")
+
+		diffs, err := compareWithTimeout(t, cyclic, finiteNoAlias, &Options{IgnoreOrderChanges: true})
+		if err != nil || len(diffs) == 0 {
+			t.Fatalf("cyclic vs finite (from aliased) expected diffs, got diffs=%+v err=%v", diffs, err)
+		}
+		diffs, err = compareWithTimeout(t, finiteNoAlias, cyclic, &Options{IgnoreOrderChanges: true})
+		if err != nil || len(diffs) == 0 {
+			t.Fatalf("finite vs cyclic (to aliased) expected diffs, got diffs=%+v err=%v", diffs, err)
+		}
+	})
+
+	t.Run("isKubernetesResourceNode-branches", func(t *testing.T) {
+		cases := []struct {
+			name string
+			node *yaml.Node
+			want bool
+		}{
+			{"nil", nil, false},
+			{"scalar-doc", nodeFromYAML(t, "hello\n"), false},
+			{"missing-apiVersion", nodeFromYAML(t, "kind: Pod\nmetadata:\n  name: x\n"), false},
+			{"non-string-apiVersion", nodeFromYAML(t, "apiVersion: 1\nkind: Pod\nmetadata:\n  name: x\n"), false},
+			{"non-scalar-apiVersion", nodeFromYAML(t, "apiVersion: [v1]\nkind: Pod\nmetadata:\n  name: x\n"), false},
+			{"missing-kind", nodeFromYAML(t, "apiVersion: v1\nmetadata:\n  name: x\n"), false},
+			{"non-string-kind", nodeFromYAML(t, "apiVersion: v1\nkind: true\nmetadata:\n  name: x\n"), false},
+			{"missing-metadata", nodeFromYAML(t, "apiVersion: v1\nkind: Pod\n"), false},
+			{"non-map-metadata", nodeFromYAML(t, "apiVersion: v1\nkind: Pod\nmetadata: foo\n"), false},
+			{"empty-metadata", nodeFromYAML(t, "apiVersion: v1\nkind: Pod\nmetadata: {}\n"), false},
+			{"valid-name", nodeFromYAML(t, "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n"), true},
+			{"valid-generateName", nodeFromYAML(t, "apiVersion: v1\nkind: Pod\nmetadata:\n  generateName: p-\n"), true},
+		}
+		for _, tc := range cases {
+			if got := isKubernetesResourceNode(tc.node); got != tc.want {
+				t.Errorf("%s: isKubernetesResourceNode() = %v, want %v", tc.name, got, tc.want)
+			}
 		}
 	})
 }
@@ -891,11 +1219,7 @@ func TestDeepEqualNodes_Cyclic(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fromN := resolveNode(nodeFromYAML(t, tc.from))
 			toN := resolveNode(nodeFromYAML(t, tc.to))
-			var got bool
-			runWithTimeout(t, "deepEqualNodes("+tc.name+")", func() {
-				got = deepEqualNodes(fromN, toN, opts)
-			})
-			if got != tc.want {
+			if got := deepEqualNodesWithTimeout(t, fromN, toN, opts); got != tc.want {
 				t.Errorf("deepEqualNodes() = %v, want %v", got, tc.want)
 			}
 		})
@@ -906,11 +1230,7 @@ func TestDeepEqualNodes_Cyclic(t *testing.T) {
 		doc := string(generateCyclicMappingClique(16, 0))
 		fromN := resolveNode(nodeFromYAML(t, doc))
 		toN := resolveNode(nodeFromYAML(t, doc))
-		var got bool
-		runWithTimeout(t, "deepEqualNodes(16-anchor-clique)", func() {
-			got = deepEqualNodes(fromN, toN, opts)
-		})
-		if !got {
+		if !deepEqualNodesWithTimeout(t, fromN, toN, opts) {
 			t.Error("expected deepEqualNodes to return true for identical 16-anchor clique")
 		}
 	})

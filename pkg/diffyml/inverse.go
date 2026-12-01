@@ -29,13 +29,13 @@ import (
 // resource identifier (with rename detection) when detected; otherwise documents
 // are paired positionally. opts is non-nil — Compare normalizes it before calling.
 func collectUnchangedDocs(from, to []*yaml.Node, opts *Options) []Difference {
-	return collectUnchangedDocsWithCycles(from, to, opts, &nodeCycleSet{})
+	return collectUnchangedDocsWithCycles(from, to, opts, &nodeCycleSet{budget: newAliasBudget(from, to)})
 }
 
-func collectUnchangedDocsChecked(from, to []*yaml.Node, opts *Options) ([]Difference, error) {
-	cycles := &nodeCycleSet{}
+func collectUnchangedDocsWithBudget(from, to []*yaml.Node, opts *Options, budget *aliasBudget) ([]Difference, error) {
+	cycles := &nodeCycleSet{budget: budget}
 	diffs := collectUnchangedDocsWithCycles(from, to, opts, cycles)
-	if cycles.limitExceeded {
+	if budget.exceeded {
 		return nil, ErrAliasExpansionLimit
 	}
 	return diffs, nil
@@ -43,7 +43,10 @@ func collectUnchangedDocsChecked(from, to []*yaml.Node, opts *Options) ([]Differ
 
 func collectUnchangedDocsWithCycles(from, to []*yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	if opts.DetectKubernetes {
-		if fromDocs, toDocs, ok := detectK8sDocsCached(from, to); ok {
+		if fromDocs, toDocs, ok := detectK8sDocsCachedWithBudget(from, to, cycles.budget); ok {
+			if cycles.budget.exceeded {
+				return nil
+			}
 			return collectUnchangedK8sDocs(from, to, fromDocs, toDocs, opts, cycles)
 		}
 	}
@@ -97,7 +100,7 @@ func collectUnchangedK8sDocs(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs [
 // pair, stamping DocumentIndex/Name/Kind. Mirrors compareMatchedK8sDocs:
 // useToIdx selects the to-side document index for rename-matched pairs.
 func collectMatchedK8sUnchanged(matched map[int]int, fromNodes, toNodes []*yaml.Node, toDocs []any, opts *Options, useToIdx bool) []Difference {
-	return collectMatchedK8sUnchangedWithCycles(matched, fromNodes, toNodes, toDocs, opts, useToIdx, &nodeCycleSet{})
+	return collectMatchedK8sUnchangedWithCycles(matched, fromNodes, toNodes, toDocs, opts, useToIdx, defaultNodeCycleSet())
 }
 
 func collectMatchedK8sUnchangedWithCycles(matched map[int]int, fromNodes, toNodes []*yaml.Node, toDocs []any, opts *Options, useToIdx bool, cycles *nodeCycleSet) []Difference {
@@ -140,15 +143,14 @@ func collectMatchedK8sUnchangedWithCycles(matched map[int]int, fromNodes, toNode
 // so a collapsed entry is tagged for isListEntryDiff to render it with the "- "
 // list prefix. Map children and document roots pass false.
 func collectUnchanged(path DiffPath, fromN, toN *yaml.Node, opts *Options, inList bool) []Difference {
-	return collectUnchangedWithCycles(path, fromN, toN, opts, inList, &nodeCycleSet{})
+	return collectUnchangedWithCycles(path, fromN, toN, opts, inList, defaultNodeCycleSet())
 }
 
 func collectUnchangedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, inList bool, cycles *nodeCycleSet) []Difference {
-	if isAliasNode(fromN) || isAliasNode(toN) {
-		if !cycles.expandAlias() {
-			return nil
-		}
+	if cycles.budget.exceeded {
+		return nil
 	}
+	viaAlias := isAliasNode(fromN) || isAliasNode(toN)
 	// Only-one-side (or both-null) means "different" for inverse purposes.
 	if isNullNode(fromN) || isNullNode(toN) {
 		return nil
@@ -166,34 +168,36 @@ func collectUnchangedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Opti
 	// equality check is dispatched per kind (rather than through the generic
 	// deepEqualNodes) so the mapping case can build its value indices once and
 	// share them with the descent instead of paying for a second index pass. The
-	// subtree is materialized (nodeToInterface) only on the collapse, never on
-	// the partial-match path below.
+	// subtree is materialized (nodeToInterfaceWithBudget) only on the collapse,
+	// never on the partial-match path below.
 	switch fromN.Kind {
 	case yaml.MappingNode:
-		if !cycles.enter(fromN, toN) {
+		myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+		if !ok {
 			return nil
 		}
-		defer cycles.leave(fromN, toN, false)
+		defer cycles.leave(fromN, toN, myDepth, prevMinCut, false)
 		fromIdx := indexMappingValues(fromN)
 		toIdx := indexMappingValues(toN)
 		if mappingNodesEqualIdx(fromN, toN, opts, fromIdx, toIdx) {
-			return []Difference{unchangedEntry(path, fromN, toN, inList)}
+			return []Difference{unchangedEntry(path, fromN, toN, inList, cycles.budget)}
 		}
 		return descendUnchangedMapping(path, fromN, toN, opts, fromIdx, toIdx, cycles)
 	case yaml.SequenceNode:
-		if !cycles.enter(fromN, toN) {
+		myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+		if !ok {
 			return nil
 		}
-		defer cycles.leave(fromN, toN, false)
+		defer cycles.leave(fromN, toN, myDepth, prevMinCut, false)
 		if deepEqualSequenceNodes(fromN, toN, opts) {
-			return []Difference{unchangedEntry(path, fromN, toN, inList)}
+			return []Difference{unchangedEntry(path, fromN, toN, inList, cycles.budget)}
 		}
 		return collectUnchangedSequenceWithCycles(path, fromN, toN, opts, cycles)
 	default:
 		// Scalar: isNullNode already excluded !!null on both sides, so this
 		// mirrors deepEqualNodes' scalar fall-through to equalValues.
 		if equalValues(resolveScalar(fromN), resolveScalar(toN), opts) {
-			return []Difference{unchangedEntry(path, fromN, toN, inList)}
+			return []Difference{unchangedEntry(path, fromN, toN, inList, cycles.budget)}
 		}
 		// Unequal scalar: nothing is unchanged here.
 		return nil
@@ -203,15 +207,21 @@ func collectUnchangedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Opti
 // unchangedEntry builds a collapsed DiffUnchanged entry for a fully-equal node,
 // materializing both sides once. inList tags a collapse whose container is a
 // sequence so isListEntryDiff renders it with the "- " list prefix.
-func unchangedEntry(path DiffPath, fromN, toN *yaml.Node, inList bool) Difference {
-	return Difference{Path: path, Type: DiffUnchanged, From: nodeToInterface(fromN), To: nodeToInterface(toN), listEntry: inList}
+func unchangedEntry(path DiffPath, fromN, toN *yaml.Node, inList bool, budget *aliasBudget) Difference {
+	return Difference{
+		Path:      path,
+		Type:      DiffUnchanged,
+		From:      nodeToInterfaceWithBudget(fromN, budget),
+		To:        nodeToInterfaceWithBudget(toN, budget),
+		listEntry: inList,
+	}
 }
 
 // collectUnchangedMapping recurses on keys present in BOTH mappings, preserving
 // the from-side source order. Mirrors compareMappingNodes' last-write-wins index
 // lookup so duplicate keys resolve identically.
 func collectUnchangedMapping(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
-	return descendUnchangedMapping(path, fromN, toN, opts, indexMappingValues(fromN), indexMappingValues(toN), &nodeCycleSet{})
+	return descendUnchangedMapping(path, fromN, toN, opts, indexMappingValues(fromN), indexMappingValues(toN), defaultNodeCycleSet())
 }
 
 // descendUnchangedMapping is collectUnchangedMapping with the value indices
@@ -240,7 +250,7 @@ func descendUnchangedMapping(path DiffPath, fromN, toN *yaml.Node, opts *Options
 // --ignore-order-changes or for heterogeneous single-key-map lists), otherwise
 // positional.
 func collectUnchangedSequence(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
-	return collectUnchangedSequenceWithCycles(path, fromN, toN, opts, &nodeCycleSet{})
+	return collectUnchangedSequenceWithCycles(path, fromN, toN, opts, defaultNodeCycleSet())
 }
 
 func collectUnchangedSequenceWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
@@ -289,7 +299,7 @@ func collectUnchangedSequenceUnordered(path DiffPath, fromN, toN *yaml.Node, opt
 // equal leaves are still reported. Items unmatched on only one side emit nothing
 // (they are, by definition, not unchanged).
 func collectUnchangedUnorderedItems(path DiffPath, from, to []*yaml.Node, fromIdxs, toIdxs []int, opts *Options) []Difference {
-	return collectUnchangedUnorderedItemsWithCycles(path, from, to, fromIdxs, toIdxs, opts, &nodeCycleSet{})
+	return collectUnchangedUnorderedItemsWithCycles(path, from, to, fromIdxs, toIdxs, opts, defaultNodeCycleSet())
 }
 
 func collectUnchangedUnorderedItemsWithCycles(path DiffPath, from, to []*yaml.Node, fromIdxs, toIdxs []int, opts *Options, cycles *nodeCycleSet) []Difference {
@@ -311,8 +321,8 @@ func collectUnchangedUnorderedItemsWithCycles(path DiffPath, from, to []*yaml.No
 				diffs = append(diffs, Difference{
 					Path:      path.Append(strconv.Itoa(fromIdx)),
 					Type:      DiffUnchanged,
-					From:      nodeToInterface(from[fromIdx]),
-					To:        nodeToInterface(to[toIdx]),
+					From:      nodeToInterfaceWithBudget(from[fromIdx], cycles.budget),
+					To:        nodeToInterfaceWithBudget(to[toIdx], cycles.budget),
 					listEntry: true,
 				})
 				matched = true

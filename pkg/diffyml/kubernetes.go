@@ -233,9 +233,13 @@ func isComparableIdentifier(id any) bool {
 // K8s match/rename path so the per-doc nodeToInterface materialization happens
 // at most once even when matchK8sDocuments and detectRenames both run.
 func materializeK8sDocs(nodes []*yaml.Node) []any {
+	return materializeK8sDocsWithBudget(nodes, newAliasBudget(nodes))
+}
+
+func materializeK8sDocsWithBudget(nodes []*yaml.Node, budget *aliasBudget) []any {
 	docs := make([]any, len(nodes))
 	for i, n := range nodes {
-		docs[i] = nodeToInterface(n)
+		docs[i] = nodeToInterfaceWithBudget(n, budget)
 	}
 	return docs
 }
@@ -334,7 +338,7 @@ func detectK8sOrderChanges(matched map[int]int, from []any, ignoreApiVersion boo
 // pairs. Takes both the node slices (for descent into the comparator) and the
 // cached any view (for K8s metadata extraction).
 func compareMatchedK8sDocs(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool) []Difference {
-	return compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, useToIdx, &nodeCycleSet{})
+	return compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, useToIdx, defaultNodeCycleSet())
 }
 
 func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool, cycles *nodeCycleSet) []Difference {
@@ -374,7 +378,7 @@ func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*
 // their resource identifier. Materializes the any view itself; prefer
 // compareK8sDocsCached when the caller already has the materialized slices.
 func compareK8sDocs(fromNodes, toNodes []*yaml.Node, opts *Options) []Difference {
-	return compareK8sDocsCached(fromNodes, toNodes, materializeK8sDocs(fromNodes), materializeK8sDocs(toNodes), opts, &nodeCycleSet{})
+	return compareK8sDocsCached(fromNodes, toNodes, materializeK8sDocs(fromNodes), materializeK8sDocs(toNodes), opts, defaultNodeCycleSet())
 }
 
 // compareK8sDocsCached is the cached-view variant of compareK8sDocs. It takes

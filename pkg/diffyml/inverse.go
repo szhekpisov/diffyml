@@ -44,6 +44,7 @@ func collectUnchangedDocsWithBudget(from, to []*yaml.Node, opts *Options, budget
 func collectUnchangedDocsWithCycles(from, to []*yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	if opts.DetectKubernetes {
 		if fromDocs, toDocs, ok := detectK8sDocsCachedWithBudget(from, to, cycles.budget); ok {
+			// gomutants:disable-next-line BRANCH_IF reason="performance short-circuit; collectUnchangedK8sDocs delegates all emission to collectUnchangedWithCycles, which immediately returns nil when budget.exceeded is true"
 			if cycles.budget.exceeded {
 				return nil
 			}
@@ -172,11 +173,11 @@ func collectUnchangedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Opti
 	// never on the partial-match path below.
 	switch fromN.Kind {
 	case yaml.MappingNode:
-		myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+		frame, ok := cycles.enter(fromN, toN, viaAlias)
 		if !ok {
 			return nil
 		}
-		defer cycles.leave(fromN, toN, myDepth, prevMinCut, false)
+		defer cycles.leave(fromN, toN, frame, false)
 		fromIdx := indexMappingValues(fromN)
 		toIdx := indexMappingValues(toN)
 		if mappingNodesEqualIdx(fromN, toN, opts, fromIdx, toIdx) {
@@ -184,11 +185,11 @@ func collectUnchangedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Opti
 		}
 		return descendUnchangedMapping(path, fromN, toN, opts, fromIdx, toIdx, cycles)
 	case yaml.SequenceNode:
-		myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+		frame, ok := cycles.enter(fromN, toN, viaAlias)
 		if !ok {
 			return nil
 		}
-		defer cycles.leave(fromN, toN, myDepth, prevMinCut, false)
+		defer cycles.leave(fromN, toN, frame, false)
 		if deepEqualSequenceNodes(fromN, toN, opts) {
 			return []Difference{unchangedEntry(path, fromN, toN, inList, cycles.budget)}
 		}

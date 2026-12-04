@@ -160,6 +160,7 @@ func nodeToInterfaceImpl(node *yaml.Node, state *materializeState) any {
 		if state.seen[target] {
 			return nil // break cycle
 		}
+		// gomutants:disable-next-line BRANCH_IF reason="fast return; consume() sets state.budget.exceeded so nodeToInterfaceImpl(target, state) also immediately returns nil"
 		if isContainerNode(target) && !state.budget.consume() {
 			return nil
 		}

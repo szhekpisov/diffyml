@@ -304,17 +304,22 @@ func defaultNodeCycleSet() *nodeCycleSet {
 	return &nodeCycleSet{budget: &aliasBudget{limit: minAliasExpansionBudget}}
 }
 
-func (s *nodeCycleSet) enter(fromN, toN *yaml.Node, viaAlias bool) (int, int, bool) {
+type cycleFrame struct {
+	id         int
+	prevMinCut int
+}
+
+func (s *nodeCycleSet) enter(fromN, toN *yaml.Node, viaAlias bool) (cycleFrame, bool) {
 	pair := nodePair{fromN, toN}
 	if cutID, ok := s.active[pair]; ok {
 		s.minCut = min(s.minCut, cutID)
-		return 0, 0, false
+		return cycleFrame{}, false
 	}
 	if _, ok := s.equal[pair]; ok {
-		return 0, 0, false
+		return cycleFrame{}, false
 	}
 	if viaAlias && !s.budget.consume() {
-		return 0, 0, false
+		return cycleFrame{}, false
 	}
 	if s.active == nil {
 		s.active = make(map[nodePair]int)
@@ -324,16 +329,16 @@ func (s *nodeCycleSet) enter(fromN, toN *yaml.Node, viaAlias bool) (int, int, bo
 	s.active[pair] = myID
 	prevMinCut := s.minCut
 	s.minCut = myID
-	return myID, prevMinCut, true
+	return cycleFrame{id: myID, prevMinCut: prevMinCut}, true
 }
 
-func (s *nodeCycleSet) leave(fromN, toN *yaml.Node, myID, prevMinCut int, cacheEqual bool) {
+func (s *nodeCycleSet) leave(fromN, toN *yaml.Node, frame cycleFrame, cacheEqual bool) {
 	pair := nodePair{fromN, toN}
 	delete(s.active, pair)
 	subCut := s.minCut
-	s.minCut = min(prevMinCut, subCut)
+	s.minCut = min(frame.prevMinCut, subCut)
 
-	if cacheEqual && subCut == myID {
+	if cacheEqual && subCut == frame.id {
 		if s.equal == nil {
 			s.equal = make(map[nodePair]struct{})
 		}
@@ -421,12 +426,12 @@ func compareMappingNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []
 }
 
 func compareMappingNodesWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet, viaAlias bool) (diffs []Difference) {
-	myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+	frame, ok := cycles.enter(fromN, toN, viaAlias)
 	if !ok {
 		return nil
 	}
 	defer func() {
-		cycles.leave(fromN, toN, myDepth, prevMinCut, len(diffs) == 0)
+		cycles.leave(fromN, toN, frame, len(diffs) == 0)
 	}()
 
 	fromIdx := indexMappingValues(fromN)
@@ -502,12 +507,12 @@ func compareSequenceNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) [
 }
 
 func compareSequenceNodesWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet, viaAlias bool) (diffs []Difference) {
-	myDepth, prevMinCut, ok := cycles.enter(fromN, toN, viaAlias)
+	frame, ok := cycles.enter(fromN, toN, viaAlias)
 	if !ok {
 		return nil
 	}
 	defer func() {
-		cycles.leave(fromN, toN, myDepth, prevMinCut, len(diffs) == 0)
+		cycles.leave(fromN, toN, frame, len(diffs) == 0)
 	}()
 
 	if canMatchByIdentifierNodes(fromN.Content, opts) && canMatchByIdentifierNodes(toN.Content, opts) {

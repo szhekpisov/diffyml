@@ -93,9 +93,6 @@ func compareDocsWithBudget(from, to []*yaml.Node, opts *Options, budget *aliasBu
 func compareDocsWithCycles(from, to []*yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	if opts.DetectKubernetes {
 		if fromDocs, toDocs, ok := detectK8sDocsCachedWithBudget(from, to, cycles.budget); ok {
-			if cycles.budget.exceeded {
-				return nil
-			}
 			return compareK8sDocsCached(from, to, fromDocs, toDocs, opts, cycles)
 		}
 	}
@@ -140,7 +137,7 @@ func detectK8sDocsCachedWithBudget(from, to []*yaml.Node, budget *aliasBudget) (
 	}
 	fromDocs = materializeK8sDocsWithBudget(from, budget)
 	toDocs = materializeK8sDocsWithBudget(to, budget)
-	return fromDocs, toDocs, true
+	return fromDocs, toDocs, !budget.exceeded
 }
 
 func hasKubernetesDocNode(docs []*yaml.Node) bool {

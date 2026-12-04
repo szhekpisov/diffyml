@@ -44,10 +44,6 @@ func collectUnchangedDocsWithBudget(from, to []*yaml.Node, opts *Options, budget
 func collectUnchangedDocsWithCycles(from, to []*yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	if opts.DetectKubernetes {
 		if fromDocs, toDocs, ok := detectK8sDocsCachedWithBudget(from, to, cycles.budget); ok {
-			// gomutants:disable-next-line BRANCH_IF reason="performance short-circuit; collectUnchangedK8sDocs delegates all emission to collectUnchangedWithCycles, which immediately returns nil when budget.exceeded is true"
-			if cycles.budget.exceeded {
-				return nil
-			}
 			return collectUnchangedK8sDocs(from, to, fromDocs, toDocs, opts, cycles)
 		}
 	}

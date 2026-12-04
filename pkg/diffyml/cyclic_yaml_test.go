@@ -427,12 +427,12 @@ func TestCompare_CyclicSequence_UnorderedAndUnidentifiedMatching(t *testing.T) {
 	})
 
 	// Pins eqVisited.reset() in unordered matching loops (comparator.go and
-	// inverse.go): a failed equality check between from[0] and to[0] visits
-	// shared pair (&m, &n) before returning false; reset() must clear it so
-	// from[1] (which aliases *m and matches tag: 2) does not falsely match to[0].
+	// inverse.go): single-key outer maps guarantee deterministic key order so
+	// from[0] vs to[0] always visits (&m, &n) before failing on y (1 vs 2);
+	// reset() must clear it so from[1] (which aliases *m) cannot falsely match to[0].
 	t.Run("unordered-visited-reset-between-pairs", func(t *testing.T) {
-		from := []byte("items:\n  - a: &m\n      x: 1\n      y: 1\n    tag: 1\n  - a: *m\n    tag: 2\n")
-		to := []byte("items:\n  - a: &n\n      x: 1\n      y: 2\n    tag: 2\n")
+		from := []byte("items:\n  - a: &m\n      x: 1\n      y: 1\n  - a: *m\n")
+		to := []byte("items:\n  - a: &n\n      x: 1\n      y: 2\n")
 
 		diffs, err := compareWithTimeout(t, from, to, &Options{IgnoreOrderChanges: true})
 		if err != nil {
@@ -449,8 +449,8 @@ func TestCompare_CyclicSequence_UnorderedAndUnidentifiedMatching(t *testing.T) {
 		}
 
 		// Same shape in unidentified fallback (default options).
-		fromMixed := []byte("items:\n  - name: keep\n  - a: &m\n      x: 1\n      y: 1\n    tag: 1\n  - a: *m\n    tag: 2\n")
-		toMixed := []byte("items:\n  - name: keep\n  - a: &n\n      x: 1\n      y: 2\n    tag: 2\n")
+		fromMixed := []byte("items:\n  - name: keep\n  - a: &m\n      x: 1\n      y: 1\n  - a: *m\n")
+		toMixed := []byte("items:\n  - name: keep\n  - a: &n\n      x: 1\n      y: 2\n")
 		mixedDiffs, err := compareWithTimeout(t, fromMixed, toMixed, nil)
 		if err != nil {
 			t.Fatalf("Compare(mixed) returned error: %v", err)

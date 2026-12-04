@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -20,12 +21,79 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const (
+	// minAliasExpansionBudget is the floor on container-alias expansions allowed
+	// per Compare / ParseWithOrder walk. Larger documents scale proportionally
+	// with their raw AST node count (nodes * aliasExpansionFactor) so valid large
+	// files with >10,000 aliases succeed while compact alias bombs fail fast.
+	minAliasExpansionBudget = 10_000
+	aliasExpansionFactor    = 4
+)
+
+// ErrAliasExpansionLimit is returned by Compare and ParseWithOrder when
+// container-alias expansion exceeds the safety budget on heavily cross-linked
+// cyclic or nested YAML aliases.
+var ErrAliasExpansionLimit = errors.New("alias expansion limit exceeded: YAML contains excessive nested or cyclic aliases")
+
+// aliasBudget enforces a single shared container-alias expansion cap across
+// all stages of a Compare or ParseWithOrder call.
+type aliasBudget struct {
+	used     int
+	limit    int
+	exceeded bool
+}
+
+func newAliasBudget(docs ...[]*yaml.Node) *aliasBudget {
+	nodes := 0
+	for _, list := range docs {
+		for _, doc := range list {
+			nodes += countASTNodes(doc)
+		}
+	}
+	return &aliasBudget{limit: max(minAliasExpansionBudget, nodes*aliasExpansionFactor)}
+}
+
+// countASTNodes counts raw *yaml.Node entries in a parsed tree without
+// following AliasNode pointers (strictly O(file size)).
+func countASTNodes(n *yaml.Node) int {
+	if n == nil {
+		return 0
+	}
+	total := 1
+	for _, c := range n.Content {
+		total += countASTNodes(c)
+	}
+	return total
+}
+
+func (b *aliasBudget) consume() bool {
+	if b.used >= b.limit {
+		b.exceeded = true
+		return false
+	}
+	b.used++
+	return true
+}
+
 // compareDocs compares two slices of YAML document node trees and returns
 // differences. opts is non-nil — Compare normalizes it before calling.
-func compareDocs(from, to []*yaml.Node, opts *Options) []Difference {
+func compareDocs(from, to []*yaml.Node, opts *Options) ([]Difference, error) {
+	return compareDocsWithBudget(from, to, opts, newAliasBudget(from, to))
+}
+
+func compareDocsWithBudget(from, to []*yaml.Node, opts *Options, budget *aliasBudget) ([]Difference, error) {
+	cycles := &nodeCycleSet{budget: budget}
+	diffs := compareDocsWithCycles(from, to, opts, cycles)
+	if budget.exceeded {
+		return nil, ErrAliasExpansionLimit
+	}
+	return diffs, nil
+}
+
+func compareDocsWithCycles(from, to []*yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	if opts.DetectKubernetes {
-		if fromDocs, toDocs, ok := detectK8sDocsCached(from, to); ok {
-			return compareK8sDocsCached(from, to, fromDocs, toDocs, opts)
+		if fromDocs, toDocs, ok := detectK8sDocsCachedWithBudget(from, to, cycles.budget); ok {
+			return compareK8sDocsCached(from, to, fromDocs, toDocs, opts, cycles)
 		}
 	}
 
@@ -46,7 +114,7 @@ func compareDocs(from, to []*yaml.Node, opts *Options) []Difference {
 			pathPrefix = DiffPath{"[" + strconv.Itoa(i) + "]"}
 		}
 
-		nodeDiffs := compareNodes(pathPrefix, fromN, toN, opts)
+		nodeDiffs := compareNodesWithCycles(pathPrefix, fromN, toN, opts, cycles)
 		for j := range nodeDiffs {
 			nodeDiffs[j].DocumentIndex = i
 		}
@@ -56,28 +124,59 @@ func compareDocs(from, to []*yaml.Node, opts *Options) []Difference {
 	return diffs
 }
 
-// detectK8sDocsCached materializes every from/to node to its any view exactly
-// once and reports whether at least one document looks like a K8s resource.
-// On a hit, the cached any slices are returned so compareK8sDocs can reuse
-// them without re-walking the trees. Cost trade-off: when DetectKubernetes is
-// enabled but no K8s docs are present, we still materialize the full slice;
-// the previous "early-bail on first match" version only saved work in the
-// rare "first doc is K8s" path because compareK8sDocs immediately
-// re-materialized everything anyway.
+// detectK8sDocsCached checks whether at least one document looks like a K8s
+// resource and, on a hit, materializes both slices to their any view once so
+// compareK8sDocsCached can reuse them without re-walking the trees.
 func detectK8sDocsCached(from, to []*yaml.Node) (fromDocs, toDocs []any, ok bool) {
-	fromDocs = materializeK8sDocs(from)
-	toDocs = materializeK8sDocs(to)
-	for _, d := range fromDocs {
-		if IsKubernetesResource(d) {
-			return fromDocs, toDocs, true
+	return detectK8sDocsCachedWithBudget(from, to, newAliasBudget(from, to))
+}
+
+func detectK8sDocsCachedWithBudget(from, to []*yaml.Node, budget *aliasBudget) (fromDocs, toDocs []any, ok bool) {
+	if !hasKubernetesDocNode(from) && !hasKubernetesDocNode(to) {
+		return nil, nil, false
+	}
+	fromDocs = materializeK8sDocsWithBudget(from, budget)
+	toDocs = materializeK8sDocsWithBudget(to, budget)
+	return fromDocs, toDocs, !budget.exceeded
+}
+
+func hasKubernetesDocNode(docs []*yaml.Node) bool {
+	for _, doc := range docs {
+		if isKubernetesResourceNode(doc) {
+			return true
 		}
 	}
-	for _, d := range toDocs {
-		if IsKubernetesResource(d) {
-			return fromDocs, toDocs, true
-		}
+	return false
+}
+
+// isKubernetesResourceNode mirrors IsKubernetesResource directly on *yaml.Node
+// so non-K8s documents (including cyclic or alias-heavy configs) are rejected
+// without eagerly materializing their entire subtrees via nodeToInterface.
+func isKubernetesResourceNode(n *yaml.Node) bool {
+	n = resolveNode(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return false
 	}
-	return nil, nil, false
+	if !isStringScalarNode(lookupMappingValueNode(n, "apiVersion")) {
+		return false
+	}
+	if !isStringScalarNode(lookupMappingValueNode(n, "kind")) {
+		return false
+	}
+	meta := resolveNode(lookupMappingValueNode(n, "metadata"))
+	if meta == nil || meta.Kind != yaml.MappingNode {
+		return false
+	}
+	return !isNullNode(lookupMappingValueNode(meta, "name")) || !isNullNode(lookupMappingValueNode(meta, "generateName"))
+}
+
+func isStringScalarNode(n *yaml.Node) bool {
+	n = resolveNode(n)
+	if n == nil || n.Kind != yaml.ScalarNode {
+		return false
+	}
+	_, ok := resolveScalar(n).(string)
+	return ok
 }
 
 // resolveNode unwraps DocumentNode wrappers and dereferences AliasNodes. Stage-2
@@ -112,11 +211,11 @@ func isNullNode(n *yaml.Node) bool {
 
 // mapEntryWrapper builds the single-key *OrderedMap wrapper used for added /
 // removed map entries (matches the legacy emission shape byte-for-byte).
-// nodeToInterface handles nil val (returns nil), so no separate guard is needed.
-func mapEntryWrapper(key string, val *yaml.Node) *OrderedMap {
+// nodeToInterfaceWithBudget handles nil val (returns nil), so no separate guard is needed.
+func mapEntryWrapper(key string, val *yaml.Node, budget *aliasBudget) *OrderedMap {
 	return &OrderedMap{
 		Keys:   []string{key},
-		Values: map[string]any{key: nodeToInterface(val)},
+		Values: map[string]any{key: nodeToInterfaceWithBudget(val, budget)},
 	}
 }
 
@@ -126,7 +225,7 @@ func mapEntryWrapper(key string, val *yaml.Node) *OrderedMap {
 // DiffModified (or nil under IgnoreValueChanges); neither null → fall through
 // to Kind dispatch in the caller. Handling the to-only-null case here keeps
 // the dispatch in compareNodes free of nil-toN checks.
-func compareNodeNils(path DiffPath, fromN, toN *yaml.Node, opts *Options) ([]Difference, bool) {
+func compareNodeNils(path DiffPath, fromN, toN *yaml.Node, opts *Options, budget *aliasBudget) ([]Difference, bool) {
 	fromIsNull := isNullNode(fromN)
 	toIsNull := isNullNode(toN)
 	if fromIsNull && toIsNull {
@@ -137,7 +236,7 @@ func compareNodeNils(path DiffPath, fromN, toN *yaml.Node, opts *Options) ([]Dif
 			Path: path,
 			Type: DiffAdded,
 			From: nil,
-			To:   nodeToInterface(toN),
+			To:   nodeToInterfaceWithBudget(toN, budget),
 		}}, true
 	}
 	if toIsNull {
@@ -147,11 +246,105 @@ func compareNodeNils(path DiffPath, fromN, toN *yaml.Node, opts *Options) ([]Dif
 		return []Difference{{
 			Path: path,
 			Type: DiffModified,
-			From: nodeToInterface(fromN),
+			From: nodeToInterfaceWithBudget(fromN, budget),
 			To:   nil,
 		}}, true
 	}
 	return nil, false
+}
+
+// nodePair identifies an active (from, to) container pair on the current
+// recursion stack to detect YAML anchor/alias cycles.
+type nodePair struct {
+	from, to *yaml.Node
+}
+
+// nodeVisitedSet tracks visited (from, to) container pairs during deep equality
+// checks. Unlike nodeCycleSet (which unwinds on return so DAG aliases are
+// diffed at every reference site), equality is coinductive: once a pair is
+// entered on one path, it never needs to be re-verified on another path
+// (matching reflect.DeepEqual), bounding worst-case work to O(|V1|*|V2|).
+type nodeVisitedSet struct {
+	visited map[nodePair]struct{}
+}
+
+func (s *nodeVisitedSet) visit(fromN, toN *yaml.Node) bool {
+	pair := nodePair{fromN, toN}
+	if _, ok := s.visited[pair]; ok {
+		return false
+	}
+	if s.visited == nil {
+		s.visited = make(map[nodePair]struct{})
+	}
+	s.visited[pair] = struct{}{}
+	return true
+}
+
+func (s *nodeVisitedSet) reset() {
+	clear(s.visited)
+}
+
+// nodeCycleSet tracks active (from, to) container pairs along the current
+// recursion path with Tarjan-style lowlink tracking so proven-equal (0-diff)
+// subtrees are only memoized when no cycle inside them was cut short at a
+// strictly higher active ancestor. Container alias expansions draw from the
+// shared aliasBudget so modified cross-linked cycles and alias bombs fail fast.
+type nodeCycleSet struct {
+	active map[nodePair]int
+	equal  map[nodePair]struct{}
+	nextID int
+	minCut int
+	budget *aliasBudget
+}
+
+func defaultNodeCycleSet() *nodeCycleSet {
+	return &nodeCycleSet{budget: &aliasBudget{limit: minAliasExpansionBudget}}
+}
+
+type cycleFrame struct {
+	id         int
+	prevMinCut int
+}
+
+func (s *nodeCycleSet) enter(fromN, toN *yaml.Node, viaAlias bool) (cycleFrame, bool) {
+	pair := nodePair{fromN, toN}
+	if cutID, ok := s.active[pair]; ok {
+		s.minCut = min(s.minCut, cutID)
+		return cycleFrame{}, false
+	}
+	if _, ok := s.equal[pair]; ok {
+		return cycleFrame{}, false
+	}
+	if viaAlias && !s.budget.consume() {
+		return cycleFrame{}, false
+	}
+	if s.active == nil {
+		s.active = make(map[nodePair]int)
+	}
+	s.nextID++
+	myID := s.nextID
+	s.active[pair] = myID
+	prevMinCut := s.minCut
+	s.minCut = myID
+	return cycleFrame{id: myID, prevMinCut: prevMinCut}, true
+}
+
+func (s *nodeCycleSet) leave(fromN, toN *yaml.Node, frame cycleFrame, cacheEqual bool) {
+	pair := nodePair{fromN, toN}
+	delete(s.active, pair)
+	subCut := s.minCut
+	s.minCut = min(frame.prevMinCut, subCut)
+
+	if cacheEqual && subCut == frame.id {
+		if s.equal == nil {
+			s.equal = make(map[nodePair]struct{})
+		}
+		s.equal[pair] = struct{}{}
+	}
+}
+
+func isAliasNode(n *yaml.Node) bool {
+	return n != nil && n.Kind == yaml.AliasNode
 }
 
 // compareNodes recursively compares two YAML node trees. opts is non-nil.
@@ -159,7 +352,15 @@ func compareNodeNils(path DiffPath, fromN, toN *yaml.Node, opts *Options) ([]Dif
 // to-only-null); on fall-through both fromN and toN resolve to non-nil
 // non-null nodes, so the Kind dispatch below can dereference safely.
 func compareNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
-	if diffs, done := compareNodeNils(path, fromN, toN, opts); done {
+	return compareNodesWithCycles(path, fromN, toN, opts, defaultNodeCycleSet())
+}
+
+func compareNodesWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
+	if cycles.budget.exceeded {
+		return nil
+	}
+	viaAlias := isAliasNode(fromN) || isAliasNode(toN)
+	if diffs, done := compareNodeNils(path, fromN, toN, opts, cycles.budget); done {
 		return diffs
 	}
 	fromN = resolveNode(fromN)
@@ -172,16 +373,16 @@ func compareNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Differe
 		return []Difference{{
 			Path: path,
 			Type: DiffModified,
-			From: nodeToInterface(fromN),
-			To:   nodeToInterface(toN),
+			From: nodeToInterfaceWithBudget(fromN, cycles.budget),
+			To:   nodeToInterfaceWithBudget(toN, cycles.budget),
 		}}
 	}
 
 	switch fromN.Kind {
 	case yaml.MappingNode:
-		return compareMappingNodes(path, fromN, toN, opts)
+		return compareMappingNodesWithCycles(path, fromN, toN, opts, cycles, viaAlias)
 	case yaml.SequenceNode:
-		return compareSequenceNodes(path, fromN, toN, opts)
+		return compareSequenceNodesWithCycles(path, fromN, toN, opts, cycles, viaAlias)
 	}
 	// ScalarNode: dispatch through compareScalarNodes (the only remaining
 	// Kind reachable from a resolved tree post-merge).
@@ -218,10 +419,20 @@ func compareScalarNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []D
 // key) so the per-iteration value lookups are O(1) and overall cost stays
 // O(n+m) instead of the O(n*m) a naive double linear scan would produce.
 func compareMappingNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
+	return compareMappingNodesWithCycles(path, fromN, toN, opts, defaultNodeCycleSet(), false)
+}
+
+func compareMappingNodesWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet, viaAlias bool) (diffs []Difference) {
+	frame, ok := cycles.enter(fromN, toN, viaAlias)
+	if !ok {
+		return nil
+	}
+	defer func() {
+		cycles.leave(fromN, toN, frame, len(diffs) == 0)
+	}()
+
 	fromIdx := indexMappingValues(fromN)
 	toIdx := indexMappingValues(toN)
-
-	var diffs []Difference
 
 	for i := 0; i+1 < len(fromN.Content); i += 2 {
 		key := fromN.Content[i].Value
@@ -232,7 +443,7 @@ func compareMappingNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []
 			diffs = append(diffs, Difference{
 				Path: path,
 				Type: DiffRemoved,
-				From: mapEntryWrapper(key, fromVal),
+				From: mapEntryWrapper(key, fromVal, cycles.budget),
 				To:   nil,
 			})
 			continue
@@ -240,7 +451,7 @@ func compareMappingNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []
 
 		toVal := toN.Content[toPos+1]
 		childPath := path.Append(key)
-		diffs = append(diffs, compareNodes(childPath, fromVal, toVal, opts)...)
+		diffs = append(diffs, compareNodesWithCycles(childPath, fromVal, toVal, opts, cycles)...)
 	}
 
 	// Additions: iterate toN.Content in source order and report keys absent
@@ -257,7 +468,7 @@ func compareMappingNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []
 			Path: path,
 			Type: DiffAdded,
 			From: nil,
-			To:   mapEntryWrapper(key, toVal),
+			To:   mapEntryWrapper(key, toVal, cycles.budget),
 		})
 	}
 
@@ -289,19 +500,31 @@ func indexMappingValues(n *yaml.Node) map[string]int {
 // matched, unordered, positional, or heterogeneous-unordered strategy with
 // the same semantics as the legacy compareLists.
 func compareSequenceNodes(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
+	return compareSequenceNodesWithCycles(path, fromN, toN, opts, defaultNodeCycleSet(), false)
+}
+
+func compareSequenceNodesWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet, viaAlias bool) (diffs []Difference) {
+	frame, ok := cycles.enter(fromN, toN, viaAlias)
+	if !ok {
+		return nil
+	}
+	defer func() {
+		cycles.leave(fromN, toN, frame, len(diffs) == 0)
+	}()
+
 	if canMatchByIdentifierNodes(fromN.Content, opts) && canMatchByIdentifierNodes(toN.Content, opts) {
-		return compareSequenceNodesByIdentifier(path, fromN, toN, opts)
+		return compareSequenceNodesByIdentifierWithCycles(path, fromN, toN, opts, cycles)
 	}
 
 	if opts.IgnoreOrderChanges {
-		return compareSequenceNodesUnordered(path, fromN, toN, opts)
+		return compareSequenceNodesUnorderedWithCycles(path, fromN, toN, opts, cycles)
 	}
 
 	if areSequenceItemsHeterogeneous(fromN, toN) {
-		return compareSequenceNodesUnordered(path, fromN, toN, opts)
+		return compareSequenceNodesUnorderedWithCycles(path, fromN, toN, opts, cycles)
 	}
 
-	return compareSequenceNodesPositional(path, fromN, toN, opts)
+	return compareSequenceNodesPositionalWithCycles(path, fromN, toN, opts, cycles)
 }
 
 // areSequenceItemsHeterogeneous mirrors areListItemsHeterogeneous on nodes:
@@ -355,6 +578,10 @@ func singleKeyMappingFirstKeys(items []*yaml.Node) (map[string]bool, bool) {
 
 // compareSequenceNodesPositional compares sequences by index.
 func compareSequenceNodesPositional(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
+	return compareSequenceNodesPositionalWithCycles(path, fromN, toN, opts, defaultNodeCycleSet())
+}
+
+func compareSequenceNodesPositionalWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	var diffs []Difference
 	from := fromN.Content
 	to := toN.Content
@@ -362,21 +589,21 @@ func compareSequenceNodesPositional(path DiffPath, fromN, toN *yaml.Node, opts *
 
 	for i := range minLen {
 		childPath := path.Append(strconv.Itoa(i))
-		diffs = append(diffs, compareNodes(childPath, from[i], to[i], opts)...)
+		diffs = append(diffs, compareNodesWithCycles(childPath, from[i], to[i], opts, cycles)...)
 	}
 	for i := minLen; i < len(to); i++ {
 		diffs = append(diffs, Difference{
 			Path: path.Append(strconv.Itoa(i)),
 			Type: DiffAdded,
 			From: nil,
-			To:   nodeToInterface(to[i]),
+			To:   nodeToInterfaceWithBudget(to[i], cycles.budget),
 		})
 	}
 	for i := minLen; i < len(from); i++ {
 		diffs = append(diffs, Difference{
 			Path: path.Append(strconv.Itoa(i)),
 			Type: DiffRemoved,
-			From: nodeToInterface(from[i]),
+			From: nodeToInterfaceWithBudget(from[i], cycles.budget),
 			To:   nil,
 		})
 	}
@@ -384,82 +611,96 @@ func compareSequenceNodesPositional(path DiffPath, fromN, toN *yaml.Node, opts *
 	return diffs
 }
 
-// compareSequenceNodesUnordered compares sequences ignoring order. Exact
-// matches (via deepEqual on the materialized any view) drop out first
-// regardless of position, then remaining items are paired positionally via
-// compareNodes for precise nested diffs.
-func compareSequenceNodesUnordered(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
-	from := fromN.Content
-	to := toN.Content
-	fromMatched := make([]bool, len(from))
-	toMatched := make([]bool, len(to))
-
-	// Materialize once per item for the deepEqual scan — slight up-front cost
-	// but avoids repeated nodeToInterface walks inside the O(N*M) loop. The
-	// allocation is unbounded in the sequence length.
-	// TODO(node-pipeline): the node-level deepEqualNodes (used by inverse.go)
-	// could replace deepEqual(any,any) here to skip materialization entirely
-	// for the common scalar-list case; deferred to keep this mutation-tested
-	// path byte-for-byte stable for now.
-	fromValues := make([]any, len(from))
-	for i := range from {
-		fromValues[i] = nodeToInterface(from[i])
+// indexedNodesHaveAlias reports whether any indexed item in nodes contains an
+// AliasNode anywhere in its AST subtree (strictly O(subtree AST size)).
+func indexedNodesHaveAlias(nodes []*yaml.Node, idxs []int) bool {
+	for _, idx := range idxs {
+		if nodeHasAlias(nodes[idx]) {
+			return true
+		}
 	}
-	toValues := make([]any, len(to))
-	for i := range to {
-		toValues[i] = nodeToInterface(to[i])
+	return false
+}
+
+func nodeHasAlias(n *yaml.Node) bool {
+	if n.Kind == yaml.AliasNode {
+		return true
+	}
+	for _, c := range n.Content {
+		if nodeHasAlias(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchUnorderedIndices marks exact matches between from[fromIdxs] and
+// to[toIdxs]. Non-aliased slices use the fast materialized deepEqual path
+// (avoiding per-pair MappingNode re-indexing in the O(N*M) loop); aliased
+// slices use cycle-safe deepEqualNodesWithVisited so cyclic items match by
+// coinductive equality rather than nodeToInterface's finite nil truncation.
+func matchUnorderedIndices(from, to []*yaml.Node, fromIdxs, toIdxs []int, opts *Options, budget *aliasBudget) (fromMatched, toMatched []bool, fromVals, toVals []any) {
+	fromMatched = make([]bool, len(fromIdxs))
+	toMatched = make([]bool, len(toIdxs))
+
+	if indexedNodesHaveAlias(from, fromIdxs) || indexedNodesHaveAlias(to, toIdxs) {
+		var eqVisited nodeVisitedSet
+		for fi, fromIdx := range fromIdxs {
+			for tj, toIdx := range toIdxs {
+				if toMatched[tj] {
+					continue
+				}
+				eqVisited.reset()
+				if deepEqualNodesWithVisited(from[fromIdx], to[toIdx], opts, &eqVisited) {
+					fromMatched[fi] = true
+					toMatched[tj] = true
+					break
+				}
+			}
+		}
+		return fromMatched, toMatched, nil, nil
 	}
 
-	for i := range from {
-		for j := range to {
-			if toMatched[j] {
+	fromVals = make([]any, len(fromIdxs))
+	for fi, idx := range fromIdxs {
+		fromVals[fi] = nodeToInterfaceWithBudget(from[idx], budget)
+	}
+	toVals = make([]any, len(toIdxs))
+	for tj, idx := range toIdxs {
+		toVals[tj] = nodeToInterfaceWithBudget(to[idx], budget)
+	}
+	for fi := range fromIdxs {
+		for tj := range toIdxs {
+			if toMatched[tj] {
 				continue
 			}
-			if deepEqual(fromValues[i], toValues[j], opts) {
-				fromMatched[i] = true
-				toMatched[j] = true
+			if deepEqual(fromVals[fi], toVals[tj], opts) {
+				fromMatched[fi] = true
+				toMatched[tj] = true
 				break
 			}
 		}
 	}
+	return fromMatched, toMatched, fromVals, toVals
+}
 
-	var diffs []Difference
-	fi, tj := 0, 0
-	for fi < len(from) && tj < len(to) {
-		if fromMatched[fi] {
-			fi++
-			continue
-		}
-		if toMatched[tj] {
-			tj++
-			continue
-		}
-		diffs = append(diffs, compareNodes(path.Append(strconv.Itoa(fi)), from[fi], to[tj], opts)...)
-		fi++
-		tj++
-	}
-	for ; fi < len(from); fi++ {
-		if fromMatched[fi] {
-			continue
-		}
-		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(fi)),
-			Type: DiffRemoved,
-			From: fromValues[fi],
-		})
-	}
-	for ; tj < len(to); tj++ {
-		if toMatched[tj] {
-			continue
-		}
-		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(tj)),
-			Type: DiffAdded,
-			To:   toValues[tj],
-		})
-	}
+// compareSequenceNodesUnordered compares sequences ignoring order. Exact
+// matches drop out first regardless of position, then remaining items are
+// paired positionally via compareNodes for precise nested diffs.
+func compareSequenceNodesUnordered(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
+	return compareSequenceNodesUnorderedWithCycles(path, fromN, toN, opts, defaultNodeCycleSet())
+}
 
-	return diffs
+func compareSequenceNodesUnorderedWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
+	fromIdxs := make([]int, len(fromN.Content))
+	for i := range fromIdxs {
+		fromIdxs[i] = i
+	}
+	toIdxs := make([]int, len(toN.Content))
+	for i := range toIdxs {
+		toIdxs[i] = i
+	}
+	return compareUnidentifiedItems(path, fromN.Content, toN.Content, fromIdxs, toIdxs, opts, cycles)
 }
 
 // detectListOrderChanges detects order changes among matched list identifiers.
@@ -498,35 +739,11 @@ func detectListOrderChanges(path DiffPath, fromIDs []any, fromIndex, toIndex map
 	}
 }
 
-// compareUnidentifiedItems handles items in an identifier-matched list that
-// don't have a usable identifier. Falls back to unordered (deepEqual) match
-// then positional pairing on the remainder.
-func compareUnidentifiedItems(path DiffPath, from, to []*yaml.Node, fromNoID, toNoID []int, opts *Options) []Difference {
-	fromNoIDMatched := make([]bool, len(fromNoID))
-	toNoIDMatched := make([]bool, len(toNoID))
-
-	// Materialize only the unidentified items once for deepEqual reuse.
-	fromVals := make(map[int]any, len(fromNoID))
-	toVals := make(map[int]any, len(toNoID))
-	for _, idx := range fromNoID {
-		fromVals[idx] = nodeToInterface(from[idx])
-	}
-	for _, idx := range toNoID {
-		toVals[idx] = nodeToInterface(to[idx])
-	}
-
-	for fi, fromIdx := range fromNoID {
-		for tj, toIdx := range toNoID {
-			if toNoIDMatched[tj] {
-				continue
-			}
-			if deepEqual(fromVals[fromIdx], toVals[toIdx], opts) {
-				fromNoIDMatched[fi] = true
-				toNoIDMatched[tj] = true
-				break
-			}
-		}
-	}
+// compareUnidentifiedItems handles items in an unordered or identifier-matched
+// list that don't have a usable identifier. Drops exact matches first then
+// pairs remainders positionally.
+func compareUnidentifiedItems(path DiffPath, from, to []*yaml.Node, fromNoID, toNoID []int, opts *Options, cycles *nodeCycleSet) []Difference {
+	fromNoIDMatched, toNoIDMatched, fromVals, toVals := matchUnorderedIndices(from, to, fromNoID, toNoID, opts, cycles.budget)
 
 	var diffs []Difference
 	fi, tj := 0, 0
@@ -539,7 +756,7 @@ func compareUnidentifiedItems(path DiffPath, from, to []*yaml.Node, fromNoID, to
 			tj++
 			continue
 		}
-		diffs = append(diffs, compareNodes(path.Append(strconv.Itoa(fromNoID[fi])), from[fromNoID[fi]], to[toNoID[tj]], opts)...)
+		diffs = append(diffs, compareNodesWithCycles(path.Append(strconv.Itoa(fromNoID[fi])), from[fromNoID[fi]], to[toNoID[tj]], opts, cycles)...)
 		fi++
 		tj++
 	}
@@ -547,20 +764,32 @@ func compareUnidentifiedItems(path DiffPath, from, to []*yaml.Node, fromNoID, to
 		if fromNoIDMatched[fi] {
 			continue
 		}
+		var fromVal any
+		if fromVals != nil {
+			fromVal = fromVals[fi]
+		} else {
+			fromVal = nodeToInterfaceWithBudget(from[fromNoID[fi]], cycles.budget)
+		}
 		diffs = append(diffs, Difference{
 			Path: path.Append(strconv.Itoa(fromNoID[fi])),
 			Type: DiffRemoved,
-			From: fromVals[fromNoID[fi]],
+			From: fromVal,
 		})
 	}
 	for ; tj < len(toNoID); tj++ {
 		if toNoIDMatched[tj] {
 			continue
 		}
+		var toVal any
+		if toVals != nil {
+			toVal = toVals[tj]
+		} else {
+			toVal = nodeToInterfaceWithBudget(to[toNoID[tj]], cycles.budget)
+		}
 		diffs = append(diffs, Difference{
 			Path: path.Append(strconv.Itoa(toNoID[tj])),
 			Type: DiffAdded,
-			To:   toVals[toNoID[tj]],
+			To:   toVal,
 		})
 	}
 	return diffs
@@ -571,6 +800,10 @@ func compareUnidentifiedItems(path DiffPath, from, to []*yaml.Node, fromNoID, to
 // identifiers are diffed at the child path (dyff-style); unmatched items are
 // reported at the parent path.
 func compareSequenceNodesByIdentifier(path DiffPath, fromN, toN *yaml.Node, opts *Options) []Difference {
+	return compareSequenceNodesByIdentifierWithCycles(path, fromN, toN, opts, defaultNodeCycleSet())
+}
+
+func compareSequenceNodesByIdentifierWithCycles(path DiffPath, fromN, toN *yaml.Node, opts *Options, cycles *nodeCycleSet) []Difference {
 	from := fromN.Content
 	to := toN.Content
 	var diffs []Difference
@@ -621,7 +854,7 @@ func compareSequenceNodesByIdentifier(path DiffPath, fromN, toN *yaml.Node, opts
 			diffs = append(diffs, Difference{
 				Path: path,
 				Type: DiffRemoved,
-				From: nodeToInterface(fromItem),
+				From: nodeToInterfaceWithBudget(fromItem, cycles.budget),
 				To:   nil,
 			})
 			continue
@@ -629,7 +862,7 @@ func compareSequenceNodesByIdentifier(path DiffPath, fromN, toN *yaml.Node, opts
 		toItem := to[toIdx]
 		idStr := sprintIdentifier(id)
 		childPath := path.Append(idStr)
-		diffs = append(diffs, compareNodes(childPath, fromItem, toItem, opts)...)
+		diffs = append(diffs, compareNodesWithCycles(childPath, fromItem, toItem, opts, cycles)...)
 	}
 
 	// Added items (unmatched identifier on the to side), preserving to-side
@@ -646,13 +879,13 @@ func compareSequenceNodesByIdentifier(path DiffPath, fromN, toN *yaml.Node, opts
 				Path: path,
 				Type: DiffAdded,
 				From: nil,
-				To:   nodeToInterface(toItem),
+				To:   nodeToInterfaceWithBudget(toItem, cycles.budget),
 			})
 		}
 	}
 
 	// Fallback for items without usable identifiers.
-	diffs = append(diffs, compareUnidentifiedItems(path, from, to, fromNoID, toNoID, opts)...)
+	diffs = append(diffs, compareUnidentifiedItems(path, from, to, fromNoID, toNoID, opts, cycles)...)
 
 	return diffs
 }
@@ -804,10 +1037,17 @@ func deepEqual(from, to any, opts *Options) bool {
 // deepEqualNodes is the node-level twin of deepEqual: it reports whether two
 // YAML node trees are deeply equal under opts WITHOUT materializing either
 // subtree to an any view, so callers can drive recursion on nodes and only
-// materialize (nodeToInterface) when they actually emit a Difference. It must
-// agree with deepEqual(nodeToInterface(a), nodeToInterface(b), opts) for every
-// input — the equivalence is cross-checked in deep_equal_nodes_test.go.
+// materialize (nodeToInterface) when they actually emit a Difference. For all
+// acyclic inputs it agrees with deepEqual(nodeToInterface(a), nodeToInterface(b),
+// opts) (cross-checked in deep_equal_nodes_test.go); for cyclic inputs it checks
+// coinductive structural equality (bisimulation), which can consider cycles of
+// different periods equal even though nodeToInterface truncates them at
+// different depths.
 func deepEqualNodes(fromN, toN *yaml.Node, opts *Options) bool {
+	return deepEqualNodesWithVisited(fromN, toN, opts, &nodeVisitedSet{})
+}
+
+func deepEqualNodesWithVisited(fromN, toN *yaml.Node, opts *Options, visited *nodeVisitedSet) bool {
 	// Match nodeToInterface null semantics: nil / empty-doc / !!null scalar all
 	// collapse to nil, so two nulls are equal and a null vs non-null is not.
 	fromNull, toNull := isNullNode(fromN), isNullNode(toN)
@@ -823,9 +1063,9 @@ func deepEqualNodes(fromN, toN *yaml.Node, opts *Options) bool {
 
 	switch fromN.Kind {
 	case yaml.MappingNode:
-		return deepEqualMappingNodes(fromN, toN, opts)
+		return mappingNodesEqualIdxWithVisited(fromN, toN, opts, indexMappingValues(fromN), indexMappingValues(toN), visited)
 	case yaml.SequenceNode:
-		return deepEqualSequenceNodes(fromN, toN, opts)
+		return deepEqualSequenceNodesWithVisited(fromN, toN, opts, visited)
 	default:
 		// ScalarNode: isNullNode already excluded !!null on both sides, so this
 		// mirrors deepEqual's scalar fall-through to equalValues.
@@ -833,27 +1073,27 @@ func deepEqualNodes(fromN, toN *yaml.Node, opts *Options) bool {
 	}
 }
 
-// deepEqualMappingNodes mirrors deepEqualMaps/deepEqualOrderedMaps on nodes:
-// equal count of unique keys (last-write-wins, via indexMappingValues so the
-// count matches nodeToInterface) and every from key present in to with a
-// deeply-equal value.
-func deepEqualMappingNodes(fromN, toN *yaml.Node, opts *Options) bool {
-	return mappingNodesEqualIdx(fromN, toN, opts, indexMappingValues(fromN), indexMappingValues(toN))
+// mappingNodesEqualIdx compares two MappingNodes for deep equality using value
+// indices supplied by the caller, so a caller that already built them (e.g.
+// the inverse walk, which shares them with its descent) does not pay for a
+// second index pass.
+func mappingNodesEqualIdx(fromN, toN *yaml.Node, opts *Options, fromIdx, toIdx map[string]int) bool {
+	return mappingNodesEqualIdxWithVisited(fromN, toN, opts, fromIdx, toIdx, &nodeVisitedSet{})
 }
 
-// mappingNodesEqualIdx is deepEqualMappingNodes with the value indices supplied
-// by the caller, so a caller that already built them (e.g. the inverse walk,
-// which shares them with its descent) does not pay for a second index pass.
-func mappingNodesEqualIdx(fromN, toN *yaml.Node, opts *Options, fromIdx, toIdx map[string]int) bool {
+func mappingNodesEqualIdxWithVisited(fromN, toN *yaml.Node, opts *Options, fromIdx, toIdx map[string]int, visited *nodeVisitedSet) bool {
 	if len(fromIdx) != len(toIdx) {
 		return false
+	}
+	if !visited.visit(fromN, toN) {
+		return true
 	}
 	for key, fromPos := range fromIdx {
 		toPos, ok := toIdx[key]
 		if !ok {
 			return false
 		}
-		if !deepEqualNodes(fromN.Content[fromPos+1], toN.Content[toPos+1], opts) {
+		if !deepEqualNodesWithVisited(fromN.Content[fromPos+1], toN.Content[toPos+1], opts, visited) {
 			return false
 		}
 	}
@@ -863,11 +1103,18 @@ func mappingNodesEqualIdx(fromN, toN *yaml.Node, opts *Options, fromIdx, toIdx m
 // deepEqualSequenceNodes mirrors deepEqualSlices on nodes: equal length and
 // positional deep equality.
 func deepEqualSequenceNodes(fromN, toN *yaml.Node, opts *Options) bool {
+	return deepEqualSequenceNodesWithVisited(fromN, toN, opts, &nodeVisitedSet{})
+}
+
+func deepEqualSequenceNodesWithVisited(fromN, toN *yaml.Node, opts *Options, visited *nodeVisitedSet) bool {
 	if len(fromN.Content) != len(toN.Content) {
 		return false
 	}
+	if !visited.visit(fromN, toN) {
+		return true
+	}
 	for i := range fromN.Content {
-		if !deepEqualNodes(fromN.Content[i], toN.Content[i], opts) {
+		if !deepEqualNodesWithVisited(fromN.Content[i], toN.Content[i], opts, visited) {
 			return false
 		}
 	}

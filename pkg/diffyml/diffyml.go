@@ -144,14 +144,19 @@ func Compare(from, to []byte, opts *Options) ([]Difference, error) {
 
 	// Compare documents and sort results. In inverse mode, collect equal
 	// values instead of differences; both paths feed the same sort/filter/
-	// format pipeline downstream.
-	pathOrder := extractPathOrder(fromNodes, toNodes, opts)
+	// format pipeline downstream. Extract document path order after comparison
+	// succeeds so budget-exceeded inputs fail fast without walking twice.
+	budget := newAliasBudget(fromNodes, toNodes)
 	var diffs []Difference
 	if opts.Unchanged {
-		diffs = collectUnchangedDocs(fromNodes, toNodes, opts)
+		diffs, err = collectUnchangedDocsWithBudget(fromNodes, toNodes, opts, budget)
 	} else {
-		diffs = compareDocs(fromNodes, toNodes, opts)
+		diffs, err = compareDocsWithBudget(fromNodes, toNodes, opts, budget)
 	}
+	if err != nil {
+		return nil, err
+	}
+	pathOrder := extractPathOrder(fromNodes, toNodes, opts)
 	sortDiffsWithOrder(diffs, pathOrder)
 
 	return diffs, nil
@@ -172,6 +177,7 @@ type pathWalker struct {
 	// (e.g. an anchor whose subtree contains an alias back to itself).
 	// Lazily initialised on first encounter.
 	aliasSeen map[*yaml.Node]bool
+	budget    *aliasBudget
 }
 
 // push appends a segment to the running path buffer.
@@ -239,6 +245,9 @@ func (w *pathWalker) walk(n *yaml.Node) {
 		if w.aliasSeen[target] {
 			return
 		}
+		if w.budget != nil && isContainerNode(target) && !w.budget.consume() {
+			return
+		}
 		if w.aliasSeen == nil {
 			w.aliasSeen = make(map[*yaml.Node]bool)
 		}
@@ -279,6 +288,7 @@ func extractPathOrder(fromNodes, toNodes []*yaml.Node, opts *Options) map[string
 		opts:      opts,
 		buf:       make([]byte, 0, 256),
 		lengths:   make([]int, 0, 16),
+		budget:    newAliasBudget(fromNodes, toNodes),
 	}
 
 	for _, n := range fromNodes {

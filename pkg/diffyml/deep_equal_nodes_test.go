@@ -35,8 +35,8 @@ func TestDeepEqualNodes_MatchesDeepEqual(t *testing.T) {
 		{"map differing key set", "a:\n  b: 1\n", "a:\n  b: 1\n  d: 2\n"},
 		{"map extra key on from", "a:\n  b: 1\n  d: 2\n", "a:\n  b: 1\n"},
 		// Same key count but a different key — pins the `if !ok` guard in
-		// deepEqualMappingNodes (the len check passes, so a missing key must be
-		// caught by the membership test, not by indexing position 0).
+		// mappingNodesEqualIdxWithVisited (the len check passes, so a missing key
+		// must be caught by the membership test, not by indexing position 0).
 		{"same length different key", "m:\n  a: x\n", "m:\n  b: x\n"},
 		{"equal sequences", "s:\n  - 1\n  - 2\n", "s:\n  - 1\n  - 2\n"},
 		{"reordered sequence (positional unequal)", "s:\n  - 1\n  - 2\n", "s:\n  - 2\n  - 1\n"},

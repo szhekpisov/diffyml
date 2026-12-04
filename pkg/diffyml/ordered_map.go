@@ -37,9 +37,13 @@ func ParseWithOrder(content []byte) ([]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	budget := newAliasBudget(nodes)
 	docs := make([]any, len(nodes))
 	for i, n := range nodes {
-		docs[i] = nodeToInterface(n)
+		docs[i] = nodeToInterfaceWithBudget(n, budget)
+		if budget.exceeded {
+			return nil, ErrAliasExpansionLimit
+		}
 	}
 	return docs, nil
 }
@@ -70,18 +74,34 @@ func parseNodes(content []byte) ([]*yaml.Node, error) {
 	return nodes, nil
 }
 
+type materializeState struct {
+	seen   map[*yaml.Node]bool
+	budget *aliasBudget
+}
+
+func isContainerNode(n *yaml.Node) bool {
+	return n != nil && (n.Kind == yaml.MappingNode || n.Kind == yaml.SequenceNode)
+}
+
 // nodeToInterface converts a yaml.Node tree into Go values,
 // using *OrderedMap for mapping nodes to preserve key order.
 func nodeToInterface(node *yaml.Node) any {
-	// Start with nil seen map; only allocate if we encounter an alias.
-	return nodeToInterfaceImpl(node, nil)
+	return nodeToInterfaceWithBudget(node, newAliasBudget([]*yaml.Node{node}))
+}
+
+func nodeToInterfaceWithBudget(node *yaml.Node, budget *aliasBudget) any {
+	state := materializeState{budget: budget}
+	return nodeToInterfaceImpl(node, &state)
 }
 
 // nodeToInterfaceImpl is the recursive implementation of nodeToInterface.
-// The seen set tracks alias targets to detect cycles (e.g. an anchor referencing itself).
-// It is nil until the first AliasNode is encountered, avoiding allocation in the common case.
-func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
-	if node == nil {
+// state.seen tracks alias targets along the active path to break cycles, while
+// state.budget caps total container-alias dereferences across the shared walk
+// to bound memory on cross-linked cyclic anchors and alias bombs. state.seen
+// is nil until the first AliasNode is encountered, avoiding map allocation in
+// the common case.
+func nodeToInterfaceImpl(node *yaml.Node, state *materializeState) any {
+	if node == nil || state.budget.exceeded {
 		return nil
 	}
 
@@ -90,7 +110,7 @@ func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
 		if len(node.Content) == 0 {
 			return nil
 		}
-		return nodeToInterfaceImpl(node.Content[0], seen)
+		return nodeToInterfaceImpl(node.Content[0], state)
 	}
 
 	switch node.Kind {
@@ -108,7 +128,7 @@ func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
 				// so this branch is unreachable from parseNodes output. It
 				// remains for callers that hand-construct *yaml.Node trees
 				// and pass them to nodeToInterface / ParseWithOrder directly.
-				merged := nodeToInterfaceImpl(node.Content[i+1], seen)
+				merged := nodeToInterfaceImpl(node.Content[i+1], state)
 				if mergedMap, ok := merged.(*OrderedMap); ok {
 					for _, mk := range mergedMap.Keys {
 						if _, exists := om.Values[mk]; !exists {
@@ -119,7 +139,7 @@ func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
 				}
 				continue
 			}
-			val := nodeToInterfaceImpl(node.Content[i+1], seen)
+			val := nodeToInterfaceImpl(node.Content[i+1], state)
 			om.Keys = append(om.Keys, key)
 			om.Values[key] = val
 		}
@@ -128,7 +148,7 @@ func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
 	case yaml.SequenceNode:
 		list := make([]any, 0, len(node.Content))
 		for _, child := range node.Content {
-			list = append(list, nodeToInterfaceImpl(child, seen))
+			list = append(list, nodeToInterfaceImpl(child, state))
 		}
 		return list
 
@@ -136,15 +156,19 @@ func nodeToInterfaceImpl(node *yaml.Node, seen map[*yaml.Node]bool) any {
 		return resolveScalar(node)
 
 	case yaml.AliasNode:
-		if seen == nil {
-			seen = make(map[*yaml.Node]bool)
-		}
-		if seen[node.Alias] {
+		target := node.Alias
+		if state.seen[target] {
 			return nil // break cycle
 		}
-		seen[node.Alias] = true
-		result := nodeToInterfaceImpl(node.Alias, seen)
-		delete(seen, node.Alias)
+		if isContainerNode(target) {
+			state.budget.consume()
+		}
+		if state.seen == nil {
+			state.seen = make(map[*yaml.Node]bool)
+		}
+		state.seen[target] = true
+		result := nodeToInterfaceImpl(target, state)
+		delete(state.seen, target)
 		return result
 
 	default:

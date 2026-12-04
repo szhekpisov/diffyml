@@ -21,6 +21,8 @@ func yamlCorpus() [][]byte {
 		[]byte("items:\n  - one\n  - two\n  - three\n"),
 		// anchors and merge keys
 		[]byte("defaults: &defaults\n  adapter: postgres\n  host: localhost\ndev:\n  <<: *defaults\n  database: dev_db\n"),
+		// cyclic anchor/alias
+		[]byte("a: &a\n  b: b\n  c: c\n  d: *a\n"),
 		// nested maps
 		[]byte("root:\n  child:\n    grandchild: value\n    list:\n      - a\n      - b\n"),
 		// Kubernetes resource

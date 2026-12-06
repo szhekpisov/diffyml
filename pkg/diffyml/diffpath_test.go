@@ -147,3 +147,21 @@ func TestDiffPath_DocIndex(t *testing.T) {
 		t.Error("DocIndex() on nil should return false")
 	}
 }
+
+func TestDiffPath_withoutDocIndex(t *testing.T) {
+	tests := []struct {
+		in   DiffPath
+		want string
+	}{
+		{DiffPath{"data", "x"}, "data.x"},
+		{DiffPath{"[0]", "data", "x"}, "data.x"},
+		{DiffPath{"[0]"}, ""},
+		{DiffPath{}, ""},
+		{nil, ""},
+	}
+	for _, tt := range tests {
+		if got := tt.in.withoutDocIndex().String(); got != tt.want {
+			t.Errorf("DiffPath%v.withoutDocIndex().String() = %q, want %q", []string(tt.in), got, tt.want)
+		}
+	}
+}

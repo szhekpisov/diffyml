@@ -191,7 +191,7 @@ func TestCompareMappingNodes_OddContentFrom(t *testing.T) {
 			t.Fatalf("compareMappingNodes panicked on odd-Content from: %v", r)
 		}
 	}()
-	diffs := compareMappingNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{}, from, to, false)
 	if len(diffs) != 0 {
 		t.Errorf("expected no diffs from odd-Content trailing key, got %d", len(diffs))
 	}
@@ -208,7 +208,7 @@ func TestCompareMappingNodes_OddContentTo(t *testing.T) {
 			t.Fatalf("compareMappingNodes panicked on odd-Content to: %v", r)
 		}
 	}()
-	diffs := compareMappingNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{}, from, to, false)
 	if len(diffs) != 0 {
 		t.Errorf("expected no diffs from odd-Content trailing to-side key, got %d", len(diffs))
 	}
@@ -221,7 +221,7 @@ func TestCompareMappingNodes_OddContentTo(t *testing.T) {
 func TestCompareSequenceNodesByIdentifier_AllRemovedAccumulate(t *testing.T) {
 	from := nodeFromYAML(t, "- name: a\n- name: b\n- name: c\n").Content[0]
 	to := nodeFromYAML(t, "- name: d\n").Content[0]
-	diffs := compareSequenceNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodes(DiffPath{}, from, to, false)
 	removed := 0
 	for _, d := range diffs {
 		if d.Type == DiffRemoved {
@@ -243,7 +243,7 @@ func TestCompareSequenceNodesByIdentifier_AddedAfterUnidentifiedItem(t *testing.
 	// the matched-id added loop continues past it; to[1] has a name and must
 	// still be flagged as added.
 	to := nodeFromYAML(t, "- value: 1\n- name: y\n").Content[0]
-	diffs := compareSequenceNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodes(DiffPath{}, from, to, false)
 	hasAddedY := false
 	for _, d := range diffs {
 		if d.Type != DiffAdded {
@@ -576,7 +576,7 @@ b:
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := extractPathOrder(nodes, nil, &Options{})
+	order := extractPathOrder(nodes, nil, &Options{}, nil, nil)
 	if _, ok := order["b.ref.inner"]; !ok {
 		t.Errorf("expected b.ref.inner registered after sibling-alias cleanup; pathOrder=%v", order)
 	}

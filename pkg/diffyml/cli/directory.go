@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -64,61 +63,29 @@ func loadFilePairContent(pair diffyml.FilePair, filePairs map[string][2][]byte) 
 	return from, to, nil
 }
 
-// compareAndFilterPair compares two YAML contents, masks sensitive values, and
-// filters the results using the same ordering as single-file mode.
-func compareAndFilterPair(from, to []byte, compareOpts *diffyml.Options, maskOpts diffyml.MaskOptions, filterOpts *diffyml.FilterOptions) ([]diffyml.Difference, error) {
-	diffs, err := diffyml.Compare(from, to, compareOpts)
-	if err != nil {
-		return nil, err
-	}
-	diffs, err = diffyml.MaskDifferences(diffs, maskOpts)
-	if err != nil {
-		return nil, err
-	}
-	return diffyml.FilterDiffsWithRegexp(diffs, filterOpts)
-}
-
 // emitDirectorySummary generates and emits AI summaries for directory mode.
 // Handles both structured (aggregated) and non-structured (per-file) formatters.
 func emitDirectorySummary(cfg *CLIConfig, rc *RunConfig, groups []diffyml.DiffGroup, entries []summaryEntry,
 	formatOpts *diffyml.FormatOptions, formatter diffyml.Formatter, isStructured, isBriefSummary bool,
 ) {
-	if isStructured && len(groups) > 0 {
-		summarizer := NewSummarizer(cfg.SummaryModel)
-		if rc.SummaryAPIURL != "" {
-			summarizer.apiURL = rc.SummaryAPIURL
-		}
-		summary, err := summarizer.Summarize(context.Background(), groups)
-		if err != nil {
-			fmt.Fprintf(rc.Stderr, "Warning: AI summary unavailable: %v\n", err)
-		} else {
-			fmt.Fprint(rc.Stdout, diffyml.FormatSummaryOutput(summary, formatOpts))
-		}
+	if isStructured {
+		emitSummary(cfg, rc, groups, formatOpts, nil)
 		return
 	}
-
-	if !isStructured && len(entries) > 0 {
-		summaryGroups := make([]diffyml.DiffGroup, len(entries))
-		for i, e := range entries {
-			summaryGroups[i] = e.Group
-		}
-		summarizer := NewSummarizer(cfg.SummaryModel)
-		if rc.SummaryAPIURL != "" {
-			summarizer.apiURL = rc.SummaryAPIURL
-		}
-		summary, err := summarizer.Summarize(context.Background(), summaryGroups)
-		if err != nil {
-			if isBriefSummary {
-				for _, e := range entries {
-					fmt.Fprint(rc.Stdout, diffyml.FormatFileHeader(e.Group.FilePath, e.PairType, formatOpts))
-					fmt.Fprint(rc.Stdout, formatter.Format(e.Group.Diffs, formatOpts))
-				}
+	summaryGroups := make([]diffyml.DiffGroup, len(entries))
+	for i, e := range entries {
+		summaryGroups[i] = e.Group
+	}
+	var fallback func()
+	if isBriefSummary {
+		fallback = func() {
+			for _, e := range entries {
+				fmt.Fprint(rc.Stdout, diffyml.FormatFileHeader(e.Group.FilePath, e.PairType, formatOpts))
+				fmt.Fprint(rc.Stdout, formatter.Format(e.Group.Diffs, formatOpts))
 			}
-			fmt.Fprintf(rc.Stderr, "Warning: AI summary unavailable: %v\n", err)
-		} else {
-			fmt.Fprint(rc.Stdout, diffyml.FormatSummaryOutput(summary, formatOpts))
 		}
 	}
+	emitSummary(cfg, rc, summaryGroups, formatOpts, fallback)
 }
 
 // buildFilePairsFromMap builds a sorted slice of FilePair from an in-memory map
@@ -150,35 +117,23 @@ func buildFilePairsFromMap(m map[string][2][]byte) []diffyml.FilePair {
 
 // processDirPair processes a single file pair in directory mode.
 // Returns the diffs and an error if processing failed.
-func processDirPair(pair diffyml.FilePair, filePairs map[string][2][]byte, compareOpts *diffyml.Options, maskOpts diffyml.MaskOptions, filterOpts *diffyml.FilterOptions) ([]diffyml.Difference, error) {
+func processDirPair(
+	pair diffyml.FilePair,
+	filePairs map[string][2][]byte,
+	compareOpts *diffyml.Options,
+	maskOpts diffyml.MaskOptions,
+	filterOpts *diffyml.FilterOptions,
+	report *diffyml.FilterReport,
+) ([]diffyml.Difference, error) {
 	fromContent, toContent, err := loadFilePairContent(pair, filePairs)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", pair.Name, err)
 	}
-	diffs, err := compareAndFilterPair(fromContent, toContent, compareOpts, maskOpts, filterOpts)
+	diffs, err := compareMaskFilter(fromContent, toContent, compareOpts, maskOpts, filterOpts, report)
 	if err != nil {
 		return nil, fmt.Errorf("comparing %s: %w", pair.Name, err)
 	}
 	return diffs, nil
-}
-
-// setupDirFormatting creates the formatter and format options for directory mode.
-func setupDirFormatting(cfg *CLIConfig) (diffyml.Formatter, *diffyml.FormatOptions, error) {
-	formatter, err := diffyml.FormatterByName(cfg.Output)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	formatOpts := cfg.ToFormatOptions()
-	colorMode, _ := diffyml.ParseColorMode(cfg.Color)
-	trueColorMode, _ := diffyml.ParseColorMode(cfg.TrueColor)
-	useTrueColor := trueColorMode == diffyml.ColorModeAlways ||
-		(trueColorMode == diffyml.ColorModeAuto && diffyml.DetectTrueColorSupport())
-	colorCfg := diffyml.NewColorConfig(colorMode, useTrueColor)
-	colorCfg.DetectTerminal()
-	colorCfg.ToFormatOptions(formatOpts)
-
-	return formatter, formatOpts, nil
 }
 
 // buildDirFilePairs builds the file pair plan for directory comparison.
@@ -244,7 +199,7 @@ func runDirectory(cfg *CLIConfig, rc *RunConfig, fromDir, toDir string) *ExitRes
 		return NewExitResult(ExitCodeError, err)
 	}
 
-	formatter, formatOpts, err := setupDirFormatting(cfg)
+	formatter, formatOpts, err := setupFormatting(cfg)
 	if err != nil {
 		fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
 		return NewExitResult(ExitCodeError, err)
@@ -267,16 +222,32 @@ func runDirectory(cfg *CLIConfig, rc *RunConfig, fromDir, toDir string) *ExitRes
 		isBriefSummary: cfg.Output == "brief" && cfg.Summary,
 		wantSummary:    cfg.Summary,
 	}
+	var totalReport *diffyml.FilterReport
+	if cfg.Neat && cfg.NeatExplain {
+		totalReport = &diffyml.FilterReport{ExcludeHits: make([]int, len(filterOpts.ExcludeRegexp))}
+	}
 	for _, pair := range pairs {
-		diffs, diffErr := processDirPair(pair, rc.FilePairs, compareOpts, maskOpts, filterOpts)
+		var pairReport *diffyml.FilterReport
+		if totalReport != nil {
+			pairReport = &diffyml.FilterReport{}
+		}
+		diffs, diffErr := processDirPair(pair, rc.FilePairs, compareOpts, maskOpts, filterOpts, pairReport)
 		if diffErr != nil {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", diffErr)
 			c.hasErrors = true
 			continue
 		}
+		if totalReport != nil {
+			for i, hits := range pairReport.ExcludeHits {
+				totalReport.ExcludeHits[i] += hits
+			}
+		}
 		if len(diffs) > 0 {
 			c.collectPairResult(pair, diffs)
 		}
+	}
+	if totalReport != nil {
+		writeNeatExplain(rc.Stderr, cfg, totalReport)
 	}
 
 	if isStructured {

@@ -117,6 +117,13 @@ func NewCLIConfig() *CLIConfig {
 func (c *CLIConfig) initFlags() {
 	c.fs = flag.NewFlagSet("diffyml", flag.ContinueOnError)
 
+	addSliceFlag := func(dst *[]string, name, usage string) {
+		c.fs.Func(name, usage, func(s string) error {
+			*dst = append(*dst, s)
+			return nil
+		})
+	}
+
 	// Output options
 	c.fs.StringVar(&c.Output, "o", c.Output, "")
 	c.fs.StringVar(&c.Output, "output", c.Output, "specify the output style: compact, brief, github, gitlab, gitea, json, json-patch, detailed")
@@ -148,27 +155,12 @@ func (c *CLIConfig) initFlags() {
 	c.fs.BoolVar(&c.Unchanged, "u", c.Unchanged, "")
 	c.fs.BoolVar(&c.Unchanged, "unchanged", c.Unchanged, "report keys equal between both files (inverse diff)")
 
-	// Filter options - using custom slice vars
-	c.fs.Func("filter", "filter reports to a subset of differences", func(s string) error {
-		c.Filter = append(c.Filter, s)
-		return nil
-	})
-	c.fs.Func("exclude", "exclude reports from a set of differences", func(s string) error {
-		c.Exclude = append(c.Exclude, s)
-		return nil
-	})
-	c.fs.Func("filter-regexp", "filter reports using regular expressions", func(s string) error {
-		c.FilterRegexp = append(c.FilterRegexp, s)
-		return nil
-	})
-	c.fs.Func("exclude-regexp", "exclude reports using regular expressions", func(s string) error {
-		c.ExcludeRegexp = append(c.ExcludeRegexp, s)
-		return nil
-	})
-	c.fs.Func("additional-identifier", "use additional identifier in named entry lists", func(s string) error {
-		c.AdditionalIdentifiers = append(c.AdditionalIdentifiers, s)
-		return nil
-	})
+	// Filter options
+	addSliceFlag(&c.Filter, "filter", "filter reports to a subset of differences")
+	addSliceFlag(&c.Exclude, "exclude", "exclude reports from a set of differences")
+	addSliceFlag(&c.FilterRegexp, "filter-regexp", "filter reports using regular expressions")
+	addSliceFlag(&c.ExcludeRegexp, "exclude-regexp", "exclude reports using regular expressions")
+	addSliceFlag(&c.AdditionalIdentifiers, "additional-identifier", "use additional identifier in named entry lists")
 
 	// Neat options
 	c.fs.BoolVar(&c.Neat, "neat", c.Neat, "exclude well-known noisy K8s/Helm/ArgoCD/Flux paths")
@@ -177,21 +169,12 @@ func (c *CLIConfig) initFlags() {
 	c.fs.BoolVar(&c.NoNeatFlux, "no-neat-flux", c.NoNeatFlux, "with --neat: keep Flux-injected paths")
 	c.fs.BoolVar(&c.NoNeatStatus, "no-neat-status", c.NoNeatStatus, "with --neat: keep .status subtree and spec.nodeName")
 	c.fs.BoolVar(&c.NeatExplain, "neat-explain", c.NeatExplain, "print neat exclude regexes that fired (to stderr)")
-	c.fs.Func("neat-strip-path", "additional regex appended to the neat bundle (requires --neat)", func(s string) error {
-		c.NeatStripPath = append(c.NeatStripPath, s)
-		return nil
-	})
+	addSliceFlag(&c.NeatStripPath, "neat-strip-path", "additional regex appended to the neat bundle (requires --neat)")
 
 	// Sensitive value masking options
 	c.fs.BoolVar(&c.MaskSecrets, "mask-secrets", c.MaskSecrets, "auto-mask data/stringData of Kubernetes Secret resources")
-	c.fs.Func("mask-path", "additional path to mask (dot-notation, prefix match)", func(s string) error {
-		c.MaskPaths = append(c.MaskPaths, s)
-		return nil
-	})
-	c.fs.Func("mask-path-regexp", "additional path to mask (regex)", func(s string) error {
-		c.MaskPathRegexp = append(c.MaskPathRegexp, s)
-		return nil
-	})
+	addSliceFlag(&c.MaskPaths, "mask-path", "additional path to mask (dot-notation, prefix match)")
+	addSliceFlag(&c.MaskPathRegexp, "mask-path-regexp", "additional path to mask (regex)")
 	c.fs.StringVar(&c.MaskPlaceholder, "mask-placeholder", c.MaskPlaceholder, "placeholder for masked values")
 
 	// Chroot options
@@ -417,7 +400,37 @@ func (c *CLIConfig) ToFormatOptions() *diffyml.FormatOptions {
 	}
 }
 
-// Usage returns the usage help text.
+const usageTrailer = `Custom colors:
+  Colors can be customized via .diffyml.yml or environment variables.
+  Accepted formats: hex (#rrggbb, #rgb)
+
+  Config file (.diffyml.yml):
+    colors:
+      added: "#6aa3a5"
+      removed: "#d4843e"
+
+  Environment variables (override config file):
+    DIFFYML_COLOR_ADDED, DIFFYML_COLOR_REMOVED, DIFFYML_COLOR_MODIFIED,
+    DIFFYML_COLOR_CONTEXT, DIFFYML_COLOR_DOC_NAME
+
+Git integration:
+  diffyml can be used as a git external diff program. Non-YAML files are
+  skipped with a warning. Git passes 7-9 positional arguments which diffyml
+  auto-detects. Color and truecolor are auto-forced (use --color never to
+  disable). --set-exit-code is ignored (git aborts on non-zero exit).
+  Parse errors are non-fatal (warning printed, git continues).
+
+  One-off:
+    GIT_EXTERNAL_DIFF=diffyml git diff
+    GIT_EXTERNAL_DIFF='diffyml -o compact' git diff
+
+  Permanent (via .gitattributes — other file types use git's built-in diff):
+    *.yaml diff=diffyml  (in .gitattributes)
+    *.yml  diff=diffyml  (in .gitattributes)
+    git config diff.diffyml.command diffyml
+`
+
+// Usage returns the usage help text, generated from FlagDocs().
 func (c *CLIConfig) Usage() string {
 	var sb strings.Builder
 
@@ -426,109 +439,22 @@ func (c *CLIConfig) Usage() string {
 	sb.WriteString("  diffyml [flags] <from> <to>\n\n")
 	sb.WriteString("Flags:\n")
 
-	// Output options
-	sb.WriteString("  -o, --output string                 specify output style: compact, brief, github, gitlab, gitea, json, json-patch, detailed (default \"detailed\")\n")
-	sb.WriteString("  -c, --color string                  specify color usage: always, never, or auto (default \"auto\")\n")
-	sb.WriteString("  -t, --truecolor string              specify true color usage: always, never, or auto (default \"auto\")\n")
+	var prevCategory string
+	for _, d := range FlagDocs() {
+		if prevCategory != "" && d.Category != prevCategory {
+			sb.WriteString("\n")
+		}
+		prevCategory = d.Category
+		sb.WriteString(formatFlagUsageLine(d))
+	}
+	sb.WriteString(formatFlagUsageLine(FlagDoc{
+		Long:  "version",
+		Short: "V",
+		Type:  "bool",
+		Usage: "show version information",
+	}))
 	sb.WriteString("\n")
-
-	// Comparison options
-	sb.WriteString("  -i, --ignore-order-changes          ignore order changes in lists\n")
-	sb.WriteString("      --ignore-whitespace-changes     ignore leading or trailing whitespace changes\n")
-	sb.WriteString("      --format-strings                canonicalize embedded JSON strings before comparison\n")
-	sb.WriteString("  -v, --ignore-value-changes          exclude changes in values\n")
-	sb.WriteString("      --detect-kubernetes             detect kubernetes entities (default true)\n")
-	sb.WriteString("      --detect-renames                enable detection for renames (default true)\n")
-	sb.WriteString("      --ignore-api-version            ignore apiVersion when matching Kubernetes resources\n")
-	sb.WriteString("  -x, --no-cert-inspection            disable x509 certificate inspection\n")
-	sb.WriteString("      --swap                          swap 'from' and 'to' for comparison\n")
-	sb.WriteString("  -u, --unchanged                     report keys equal between both files (inverse diff)\n")
-	sb.WriteString("\n")
-
-	// Filter options
-	sb.WriteString("      --filter strings                filter reports to a subset of differences\n")
-	sb.WriteString("      --exclude strings               exclude reports from a set of differences\n")
-	sb.WriteString("      --filter-regexp strings         filter reports using regular expressions\n")
-	sb.WriteString("      --exclude-regexp strings        exclude reports using regular expressions\n")
-	sb.WriteString("      --additional-identifier string  use additional identifier in named entry lists\n")
-	sb.WriteString("\n")
-
-	// Neat mode
-	sb.WriteString("      --neat                          exclude well-known noisy K8s/Helm/ArgoCD/Flux paths\n")
-	sb.WriteString("      --no-neat-helm                  with --neat: keep Helm-injected paths\n")
-	sb.WriteString("      --no-neat-argocd                with --neat: keep ArgoCD-injected paths\n")
-	sb.WriteString("      --no-neat-flux                  with --neat: keep Flux-injected paths\n")
-	sb.WriteString("      --no-neat-status                with --neat: keep .status subtree and spec.nodeName\n")
-	sb.WriteString("      --neat-explain                  print neat exclude regexes that fired (to stderr)\n")
-	sb.WriteString("      --neat-strip-path strings       additional regex appended to the neat bundle (requires --neat)\n")
-	sb.WriteString("\n")
-
-	// Sensitive value masking
-	sb.WriteString("      --mask-secrets                  auto-mask data/stringData of K8s Secrets\n")
-	sb.WriteString("      --mask-path strings             additional path to mask (dot-notation, prefix match)\n")
-	sb.WriteString("      --mask-path-regexp strings      additional path to mask (regex)\n")
-	sb.WriteString("      --mask-placeholder string       placeholder for masked values (default \"***\")\n")
-	sb.WriteString("\n")
-
-	// Display options
-	sb.WriteString("  -b, --omit-header                   omit the diffyml summary header\n")
-	sb.WriteString("  -g, --use-go-patch-style            use Go-Patch style paths in outputs\n")
-	sb.WriteString("      --multi-line-context-lines int  multi-line context lines (default 4)\n")
-	sb.WriteString("\n")
-
-	// Chroot options
-	sb.WriteString("      --chroot string                 change the root level of the input file\n")
-	sb.WriteString("      --chroot-of-from string         only change the root level of the from input file\n")
-	sb.WriteString("      --chroot-of-to string           only change the root level of the to input file\n")
-	sb.WriteString("      --chroot-list-to-documents      treat chroot list as set of documents\n")
-	sb.WriteString("\n")
-
-	// AI Summary options
-	sb.WriteString("  -S, --summary                       enable AI-powered summary of differences\n")
-	sb.WriteString("      --summary-model string          specify Anthropic model for summary\n")
-	sb.WriteString("\n")
-
-	// Config file
-	sb.WriteString("      --config string                 path to config file (default: .diffyml.yml in current directory)\n")
-	sb.WriteString("\n")
-
-	// Other options
-	sb.WriteString("  -s, --set-exit-code                 set program exit code based on differences\n")
-	sb.WriteString("  -h, --help                          show this help\n")
-	sb.WriteString("  -V, --version                       show version information\n")
-	sb.WriteString("\n")
-
-	// Custom colors
-	sb.WriteString("Custom colors:\n")
-	sb.WriteString("  Colors can be customized via .diffyml.yml or environment variables.\n")
-	sb.WriteString("  Accepted formats: hex (#rrggbb, #rgb)\n")
-	sb.WriteString("\n")
-	sb.WriteString("  Config file (.diffyml.yml):\n")
-	sb.WriteString("    colors:\n")
-	sb.WriteString("      added: \"#6aa3a5\"\n")
-	sb.WriteString("      removed: \"#d4843e\"\n")
-	sb.WriteString("\n")
-	sb.WriteString("  Environment variables (override config file):\n")
-	sb.WriteString("    DIFFYML_COLOR_ADDED, DIFFYML_COLOR_REMOVED, DIFFYML_COLOR_MODIFIED,\n")
-	sb.WriteString("    DIFFYML_COLOR_CONTEXT, DIFFYML_COLOR_DOC_NAME\n")
-	sb.WriteString("\n")
-
-	// Git integration
-	sb.WriteString("Git integration:\n")
-	sb.WriteString("  diffyml can be used as a git external diff program. Non-YAML files are\n")
-	sb.WriteString("  skipped with a warning. Git passes 7-9 positional arguments which diffyml\n")
-	sb.WriteString("  auto-detects. Color and truecolor are auto-forced (use --color never to\n")
-	sb.WriteString("  disable). --set-exit-code is ignored (git aborts on non-zero exit).\n")
-	sb.WriteString("  Parse errors are non-fatal (warning printed, git continues).\n")
-	sb.WriteString("\n")
-	sb.WriteString("  One-off:\n")
-	sb.WriteString("    GIT_EXTERNAL_DIFF=diffyml git diff\n")
-	sb.WriteString("    GIT_EXTERNAL_DIFF='diffyml -o compact' git diff\n")
-	sb.WriteString("\n")
-	sb.WriteString("  Permanent (via .gitattributes — other file types use git's built-in diff):\n")
-	sb.WriteString("    *.yaml diff=diffyml  (in .gitattributes)\n")
-	sb.WriteString("    *.yml  diff=diffyml  (in .gitattributes)\n")
-	sb.WriteString("    git config diff.diffyml.command diffyml\n")
+	sb.WriteString(usageTrailer)
 
 	return sb.String()
 }
@@ -586,20 +512,11 @@ func (c *CLIConfig) Validate() error {
 	return nil
 }
 
-// validOutputFormats lists all valid output format names.
-var validOutputFormats = []string{"compact", "brief", "github", "gitlab", "gitea", "json", "json-patch", "detailed"}
-
 // ValidateOutputFormat checks if the output format name is valid.
 // Returns an error listing valid options if the format is invalid.
 func ValidateOutputFormat(format string) error {
-	lower := strings.ToLower(format)
-	for _, valid := range validOutputFormats {
-		if lower == valid {
-			return nil
-		}
-	}
-	return fmt.Errorf("unknown output format %q, valid formats: %s",
-		format, strings.Join(validOutputFormats, ", "))
+	_, err := diffyml.FormatterByName(format)
+	return err
 }
 
 // ValidateRegexPatterns validates a list of regex patterns.
@@ -782,40 +699,90 @@ func writeNeatExplain(w io.Writer, cfg *CLIConfig, report *diffyml.FilterReport)
 	}
 }
 
+// setupFormatting creates the formatter and resolved FormatOptions for a run.
+func setupFormatting(cfg *CLIConfig) (diffyml.Formatter, *diffyml.FormatOptions, error) {
+	formatter, err := diffyml.FormatterByName(cfg.Output)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	formatOpts := cfg.ToFormatOptions()
+	colorMode, _ := diffyml.ParseColorMode(cfg.Color)
+	trueColorMode, _ := diffyml.ParseColorMode(cfg.TrueColor)
+	useTrueColor := trueColorMode == diffyml.ColorModeAlways ||
+		(trueColorMode == diffyml.ColorModeAuto && diffyml.DetectTrueColorSupport())
+	colorCfg := diffyml.NewColorConfig(colorMode, useTrueColor)
+	colorCfg.DetectTerminal()
+	colorCfg.ToFormatOptions(formatOpts)
+
+	return formatter, formatOpts, nil
+}
+
+// compareMaskFilter runs the compare -> mask -> filter pipeline on a YAML pair.
+// Masking runs before filtering so masked diffs can still be filtered.
+// When report is non-nil, per-pattern filter hit counts are recorded into it.
+func compareMaskFilter(
+	from, to []byte,
+	compareOpts *diffyml.Options,
+	maskOpts diffyml.MaskOptions,
+	filterOpts *diffyml.FilterOptions,
+	report *diffyml.FilterReport,
+) ([]diffyml.Difference, error) {
+	diffs, err := diffyml.Compare(from, to, compareOpts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to compare files: %w", err)
+	}
+	diffs, err = diffyml.MaskDifferences(diffs, maskOpts)
+	if err != nil {
+		return nil, fmt.Errorf("mask error: %w", err)
+	}
+	diffs, err = diffyml.FilterDiffsWithRegexpReport(diffs, filterOpts, report)
+	if err != nil {
+		return nil, fmt.Errorf("filter error: %w", err)
+	}
+	return diffs, nil
+}
+
+// emitSummary generates and prints an AI summary for groups.
+// On error, invokes fallback (if non-nil) and writes a warning to rc.Stderr.
+// Does nothing when groups is empty.
+func emitSummary(
+	cfg *CLIConfig,
+	rc *RunConfig,
+	groups []diffyml.DiffGroup,
+	formatOpts *diffyml.FormatOptions,
+	fallback func(),
+) {
+	if len(groups) == 0 {
+		return
+	}
+	summarizer := NewSummarizer(cfg.SummaryModel)
+	if rc.SummaryAPIURL != "" {
+		summarizer.apiURL = rc.SummaryAPIURL
+	}
+	summary, err := summarizer.Summarize(context.Background(), groups)
+	if err != nil {
+		if fallback != nil {
+			fallback()
+		}
+		fmt.Fprintf(rc.Stderr, "Warning: AI summary unavailable: %v\n", err)
+		return
+	}
+	fmt.Fprint(rc.Stdout, diffyml.FormatSummaryOutput(summary, formatOpts))
+}
+
 // runComparison performs the compare, filter, format, and optional AI summary for a single file pair.
 func runComparison(cfg *CLIConfig, rc *RunConfig, fromContent, toContent []byte, formatter diffyml.Formatter, formatOpts *diffyml.FormatOptions) *ExitResult {
-	compareOpts := cfg.ToCompareOptions()
-	filterOpts := cfg.ToFilterOptions()
-
-	// Compare files
-	diffs, err := diffyml.Compare(fromContent, toContent, compareOpts)
-	if err != nil {
-		err = fmt.Errorf("failed to compare files: %w", err)
-		if !cfg.GitExternalDiff {
-			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-		}
-		return NewExitResult(ExitCodeError, err)
-	}
-
-	// Mask sensitive values (runs before filter so masked diffs can still be
-	// filtered if desired)
-	diffs, err = diffyml.MaskDifferences(diffs, cfg.ToMaskOptions())
-	if err != nil {
-		err = fmt.Errorf("mask error: %w", err)
-		if !cfg.GitExternalDiff {
-			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-		}
-		return NewExitResult(ExitCodeError, err)
-	}
-
-	// Apply filters; collect per-pattern hit counts when --neat-explain is set.
 	var filterReport *diffyml.FilterReport
 	if cfg.Neat && cfg.NeatExplain {
 		filterReport = &diffyml.FilterReport{}
 	}
-	diffs, err = diffyml.FilterDiffsWithRegexpReport(diffs, filterOpts, filterReport)
+	diffs, err := compareMaskFilter(
+		fromContent, toContent,
+		cfg.ToCompareOptions(), cfg.ToMaskOptions(), cfg.ToFilterOptions(),
+		filterReport,
+	)
 	if err != nil {
-		err = fmt.Errorf("filter error: %w", err)
 		if !cfg.GitExternalDiff {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
 		}
@@ -830,27 +797,20 @@ func runComparison(cfg *CLIConfig, rc *RunConfig, fromContent, toContent []byte,
 
 	// Format and output
 	if !isBriefSummary {
-		output := formatter.Format(diffs, formatOpts)
-		fmt.Fprint(rc.Stdout, output)
+		fmt.Fprint(rc.Stdout, formatter.Format(diffs, formatOpts))
 	}
 
 	// AI Summary
 	if cfg.Summary && len(diffs) > 0 {
-		summarizer := NewSummarizer(cfg.SummaryModel)
-		if rc.SummaryAPIURL != "" {
-			summarizer.apiURL = rc.SummaryAPIURL
-		}
-		groups := []diffyml.DiffGroup{{FilePath: formatOpts.FilePath, Diffs: diffs}}
-		summary, summaryErr := summarizer.Summarize(context.Background(), groups)
-		if summaryErr != nil {
-			if isBriefSummary {
+		var fallback func()
+		if isBriefSummary {
+			fallback = func() {
 				// Fallback: show brief output since AI summary failed
 				fmt.Fprint(rc.Stdout, formatter.Format(diffs, formatOpts))
 			}
-			fmt.Fprintf(rc.Stderr, "Warning: AI summary unavailable: %v\n", summaryErr)
-		} else {
-			fmt.Fprint(rc.Stdout, diffyml.FormatSummaryOutput(summary, formatOpts))
 		}
+		groups := []diffyml.DiffGroup{{FilePath: formatOpts.FilePath, Diffs: diffs}}
+		emitSummary(cfg, rc, groups, formatOpts, fallback)
 	} else if isBriefSummary {
 		// No diffs but brief+summary: write standard brief output
 		fmt.Fprint(rc.Stdout, formatter.Format(diffs, formatOpts))
@@ -903,7 +863,7 @@ func Run(cfg *CLIConfig, rc *RunConfig) *ExitResult {
 		}
 	}
 
-	formatter, formatOpts, err := setupDirFormatting(cfg)
+	formatter, formatOpts, err := setupFormatting(cfg)
 	if err != nil {
 		fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
 		return NewExitResult(ExitCodeError, err)

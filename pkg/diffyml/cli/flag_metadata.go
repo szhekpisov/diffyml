@@ -2,6 +2,11 @@
 // Maintained alongside initFlags(); TestFlagDocsCoverage enforces parity.
 package cli
 
+import (
+	"fmt"
+	"strings"
+)
+
 // FlagDoc describes a single CLI flag for documentation generators.
 type FlagDoc struct {
 	// Long is the long flag name (without leading dashes), e.g. "output".
@@ -83,4 +88,36 @@ func FlagDocs() []FlagDoc {
 		{Long: "set-exit-code", Short: "s", Type: "bool", Category: "Other", Usage: "set program exit code based on differences"},
 		{Long: "help", Short: "h", Type: "bool", Category: "Other", Usage: "show help"},
 	}
+}
+
+// formatFlagUsageLine renders a single FlagDoc entry as an aligned usage line
+// with the description starting at column 38.
+func formatFlagUsageLine(d FlagDoc) string {
+	const descColumn = 38
+
+	var left strings.Builder
+	if d.Short != "" {
+		fmt.Fprintf(&left, "  -%s, --%s", d.Short, d.Long)
+	} else {
+		fmt.Fprintf(&left, "      --%s", d.Long)
+	}
+	switch d.Type {
+	case "string", "list":
+		left.WriteString(" string")
+	case "int":
+		left.WriteString(" int")
+	}
+
+	pad := max(descColumn-left.Len(), 2)
+
+	desc := d.Usage
+	if d.Default != "" {
+		if d.Type == "string" {
+			desc = fmt.Sprintf("%s (default %q)", desc, d.Default)
+		} else {
+			desc = fmt.Sprintf("%s (default %s)", desc, d.Default)
+		}
+	}
+
+	return left.String() + strings.Repeat(" ", pad) + desc + "\n"
 }

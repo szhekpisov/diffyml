@@ -89,51 +89,37 @@ func BuildFilePairPlan(fromDir, toDir string) ([]FilePair, error) {
 		return nil, err
 	}
 
-	fromSet := make(map[string]bool, len(fromFiles))
-	for _, f := range fromFiles {
-		fromSet[f] = true
-	}
-	toSet := make(map[string]bool, len(toFiles))
-	for _, f := range toFiles {
-		toSet[f] = true
-	}
-
-	// Compute union of filenames
-	nameSet := make(map[string]bool)
-	for _, f := range fromFiles {
-		nameSet[f] = true
-	}
-	for _, f := range toFiles {
-		nameSet[f] = true
-	}
-
-	names := make([]string, 0, len(nameSet))
-	for name := range nameSet {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	pairs := make([]FilePair, 0, len(names))
-	for _, name := range names {
-		inFrom := fromSet[name]
-		inTo := toSet[name]
-
-		var pair FilePair
-		pair.Name = name
+	pairs := make([]FilePair, 0, max(len(fromFiles), len(toFiles)))
+	i, j := 0, 0
+	for i < len(fromFiles) || j < len(toFiles) {
 		switch {
-		case inFrom && inTo:
-			// gomutants:disable-next-line STATEMENT_REMOVE reason="FilePairBothExist == iota 0 is the zero value of FilePairType; explicit assignment is documentary, removing it leaves pair.Type at the same value"
-			pair.Type = FilePairBothExist
-			pair.FromPath = filepath.Join(fromDir, name)
-			pair.ToPath = filepath.Join(toDir, name)
-		case inFrom:
-			pair.Type = FilePairOnlyFrom
-			pair.FromPath = filepath.Join(fromDir, name)
+		case i < len(fromFiles) && j < len(toFiles) && fromFiles[i] == toFiles[j]:
+			name := fromFiles[i]
+			pairs = append(pairs, FilePair{
+				Name:     name,
+				Type:     FilePairBothExist,
+				FromPath: filepath.Join(fromDir, name),
+				ToPath:   filepath.Join(toDir, name),
+			})
+			i++
+			j++
+		case j >= len(toFiles) || (i < len(fromFiles) && fromFiles[i] < toFiles[j]):
+			name := fromFiles[i]
+			pairs = append(pairs, FilePair{
+				Name:     name,
+				Type:     FilePairOnlyFrom,
+				FromPath: filepath.Join(fromDir, name),
+			})
+			i++
 		default:
-			pair.Type = FilePairOnlyTo
-			pair.ToPath = filepath.Join(toDir, name)
+			name := toFiles[j]
+			pairs = append(pairs, FilePair{
+				Name:   name,
+				Type:   FilePairOnlyTo,
+				ToPath: filepath.Join(toDir, name),
+			})
+			j++
 		}
-		pairs = append(pairs, pair)
 	}
 
 	return pairs, nil

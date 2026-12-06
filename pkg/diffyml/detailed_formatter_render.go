@@ -64,36 +64,23 @@ func (f *DetailedFormatter) renderDocumentValue(sb *strings.Builder, val any, sy
 	}
 	f.writeColoredLine(sb, pad+"---", whiteCode, opts)
 
-	switch v := val.(type) {
-	case *OrderedMap:
-		if len(v.Keys) == 0 && symbol == "=" {
+	if count, ok := forEachMapEntry(val, func(key string, child any) {
+		f.renderKeyValueYAML(sb, key, child, indent, palette, opts)
+	}); ok {
+		if count == 0 && symbol == "=" {
 			f.writeColoredLine(sb, pad+"{}", palette.EmptyStructure, opts)
-			return
 		}
-		for _, key := range v.Keys {
-			f.renderKeyValueYAML(sb, key, v.Values[key], indent, palette, opts)
-		}
-	case map[string]any:
-		if len(v) == 0 && symbol == "=" {
-			f.writeColoredLine(sb, pad+"{}", palette.EmptyStructure, opts)
-			return
-		}
-		for _, key := range sortedMapKeys(v) {
-			f.renderKeyValueYAML(sb, key, v[key], indent, palette, opts)
-		}
-	case []any:
-		if symbol == "=" {
-			if len(v) == 0 {
-				f.writeColoredLine(sb, pad+"[]", palette.EmptyStructure, opts)
-				return
-			}
-			f.renderListItems(sb, v, indent, palette, opts)
-		} else {
-			f.writeColoredLine(sb, fmt.Sprintf("%s%v", pad, formatDetailedValue(val)), palette.ScalarColor(val), opts)
-		}
-	default:
-		f.writeColoredLine(sb, fmt.Sprintf("%s%v", pad, formatDetailedValue(val)), palette.ScalarColor(val), opts)
+		return
 	}
+	if v, ok := val.([]any); ok && symbol == "=" {
+		if len(v) == 0 {
+			f.writeColoredLine(sb, pad+"[]", palette.EmptyStructure, opts)
+			return
+		}
+		f.renderListItems(sb, v, indent, palette, opts)
+		return
+	}
+	f.writeColoredLine(sb, fmt.Sprintf("%s%v", pad, formatDetailedValue(val)), palette.ScalarColor(val), opts)
 }
 
 // renderKeyValueYAML renders a key: value pair in plain YAML style with color.
@@ -115,43 +102,39 @@ func (f *DetailedFormatter) renderFirstKeyValueYAML(sb *strings.Builder, key str
 func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val any, indent int, prefix string, childIndent int, palette *YAMLColorPalette, opts *FormatOptions) {
 	pad := strings.Repeat(" ", indent)
 	keyPrefix := pad + prefix + key
-	switch v := val.(type) {
-	case *OrderedMap:
-		if len(v.Keys) == 0 {
-			f.writeColoredLine(sb, keyPrefix+": {}", palette.EmptyStructure, opts)
-		} else {
+	wroteHeader := false
+	if count, ok := forEachMapEntry(val, func(k string, child any) {
+		if !wroteHeader {
 			f.writeColoredLine(sb, keyPrefix+":", palette.Key, opts)
-			for _, k := range v.Keys {
-				f.renderKeyValueYAML(sb, k, v.Values[k], childIndent, palette, opts)
-			}
+			wroteHeader = true
 		}
-	case map[string]any:
-		if len(v) == 0 {
+		f.renderKeyValueYAML(sb, k, child, childIndent, palette, opts)
+	}); ok {
+		if count == 0 {
 			f.writeColoredLine(sb, keyPrefix+": {}", palette.EmptyStructure, opts)
-		} else {
-			f.writeColoredLine(sb, keyPrefix+":", palette.Key, opts)
-			for _, k := range sortedMapKeys(v) {
-				f.renderKeyValueYAML(sb, k, v[k], childIndent, palette, opts)
-			}
 		}
-	case []any:
+		return
+	}
+
+	if v, ok := val.([]any); ok {
 		if len(v) == 0 {
 			f.writeColoredLine(sb, keyPrefix+": []", palette.EmptyStructure, opts)
 		} else {
 			f.writeColoredLine(sb, keyPrefix+":", palette.Key, opts)
 			f.renderListItems(sb, v, childIndent, palette, opts)
 		}
-	default:
-		if str, ok := val.(string); ok && strings.Contains(str, "\n") {
-			// For multiline, content indentation is always baseIndent+2 regardless of prefix
-			mlIndent := indent
-			if prefix != "" {
-				mlIndent = indent + 2
-			}
-			f.renderMultilineValue(sb, keyPrefix+":", str, palette, mlIndent, opts)
-		} else {
-			f.writeKeyValueLine(sb, keyPrefix+":", formatDetailedValue(val), palette.Key, palette.ScalarColor(val), opts)
+		return
+	}
+
+	if str, ok := val.(string); ok && strings.Contains(str, "\n") {
+		// For multiline, content indentation is always baseIndent+2 regardless of prefix
+		mlIndent := indent
+		if prefix != "" {
+			mlIndent = indent + 2
 		}
+		f.renderMultilineValue(sb, keyPrefix+":", str, palette, mlIndent, opts)
+	} else {
+		f.writeKeyValueLine(sb, keyPrefix+":", formatDetailedValue(val), palette.Key, palette.ScalarColor(val), opts)
 	}
 }
 
@@ -160,24 +143,15 @@ func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val an
 // key-value methods. Scalars use formatDetailedValue().
 func (f *DetailedFormatter) renderListItems(sb *strings.Builder, items []any, indent int, palette *YAMLColorPalette, opts *FormatOptions) {
 	for _, item := range items {
-		switch v := item.(type) {
-		case *OrderedMap:
-			for i, key := range v.Keys {
-				if i == 0 {
-					f.renderFirstKeyValueYAML(sb, key, v.Values[key], indent, palette, opts)
-				} else {
-					f.renderKeyValueYAML(sb, key, v.Values[key], indent+2, palette, opts)
-				}
+		first := true
+		if _, ok := forEachMapEntry(item, func(key string, child any) {
+			if first {
+				f.renderFirstKeyValueYAML(sb, key, child, indent, palette, opts)
+				first = false
+			} else {
+				f.renderKeyValueYAML(sb, key, child, indent+2, palette, opts)
 			}
-		case map[string]any:
-			for i, key := range sortedMapKeys(v) {
-				if i == 0 {
-					f.renderFirstKeyValueYAML(sb, key, v[key], indent, palette, opts)
-				} else {
-					f.renderKeyValueYAML(sb, key, v[key], indent+2, palette, opts)
-				}
-			}
-		default:
+		}); !ok {
 			pad := strings.Repeat(" ", indent)
 			f.writeKeyValueLine(sb, pad+"-", formatDetailedValue(item), palette.Key, palette.ScalarColor(item), opts)
 		}
@@ -197,12 +171,8 @@ func (f *DetailedFormatter) renderMultilineValue(sb *strings.Builder, prefix, va
 // For structured values (maps, lists), renders as indented YAML lines.
 // For scalars, renders as a single line.
 func (f *DetailedFormatter) writeTypeChangeValue(sb *strings.Builder, val any, symbol string, colorCode string, opts *FormatOptions) {
-	if isStructured(val) {
-		for _, line := range formatValueAsYAMLLines(val) {
-			f.writeColoredLine(sb, fmt.Sprintf("    %s %s", symbol, line), colorCode, opts)
-		}
-	} else {
-		f.writeColoredLine(sb, fmt.Sprintf("    %s %v", symbol, formatDetailedValue(val)), colorCode, opts)
+	for _, line := range formatValueAsYAMLLines(val) {
+		f.writeColoredLine(sb, fmt.Sprintf("    %s %s", symbol, line), colorCode, opts)
 	}
 }
 
@@ -214,27 +184,17 @@ func formatValueAsYAMLLines(val any) []string {
 }
 
 func formatValueAsYAMLRecurse(val any, indent string, lines *[]string) {
-	switch v := val.(type) {
-	case *OrderedMap:
-		for _, key := range v.Keys {
-			child := v.Values[key]
-			if isStructured(child) {
-				*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
-				formatValueAsYAMLRecurse(child, indent+"  ", lines)
-			} else {
-				*lines = append(*lines, fmt.Sprintf("%s%s: %v", indent, key, formatDetailedValue(child)))
-			}
+	if _, ok := forEachMapEntry(val, func(key string, child any) {
+		if isStructured(child) {
+			*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
+			formatValueAsYAMLRecurse(child, indent+"  ", lines)
+		} else {
+			*lines = append(*lines, fmt.Sprintf("%s%s: %v", indent, key, formatDetailedValue(child)))
 		}
-	case map[string]any:
-		for key, child := range v {
-			if isStructured(child) {
-				*lines = append(*lines, fmt.Sprintf("%s%s:", indent, key))
-				formatValueAsYAMLRecurse(child, indent+"  ", lines)
-			} else {
-				*lines = append(*lines, fmt.Sprintf("%s%s: %v", indent, key, formatDetailedValue(child)))
-			}
-		}
-	case []any:
+	}); ok {
+		return
+	}
+	if v, ok := val.([]any); ok {
 		for _, item := range v {
 			if isStructured(item) {
 				*lines = append(*lines, fmt.Sprintf("%s- ...", indent))
@@ -243,9 +203,9 @@ func formatValueAsYAMLRecurse(val any, indent string, lines *[]string) {
 				*lines = append(*lines, fmt.Sprintf("%s- %v", indent, formatDetailedValue(item)))
 			}
 		}
-	default:
-		*lines = append(*lines, fmt.Sprintf("%s%v", indent, formatDetailedValue(val)))
+		return
 	}
+	*lines = append(*lines, fmt.Sprintf("%s%v", indent, formatDetailedValue(val)))
 }
 
 func isStructured(val any) bool {

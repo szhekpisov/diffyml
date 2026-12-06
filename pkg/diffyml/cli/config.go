@@ -139,6 +139,37 @@ func loadConfigFile(path string) (*FileConfig, error) {
 	return &cfg, nil
 }
 
+// flagNotSet returns true if none of the given flag names were explicitly set on CLI.
+func flagNotSet(cliSet map[string]bool, names ...string) bool {
+	for _, n := range names {
+		if cliSet[n] {
+			return false
+		}
+	}
+	return true
+}
+
+// applyOpt copies *src into *dst when src is non-nil and none of names were set on CLI.
+func applyOpt[T any](dst, src *T, cliSet map[string]bool, names ...string) {
+	if src != nil && flagNotSet(cliSet, names...) {
+		*dst = *src
+	}
+}
+
+// applySlice copies src into *dst when src is non-empty and none of names were set on CLI.
+func applySlice(dst *[]string, src []string, cliSet map[string]bool, names ...string) {
+	if len(src) > 0 && flagNotSet(cliSet, names...) {
+		*dst = src
+	}
+}
+
+// applyInverted copies !*src into *dst when src is non-nil and none of names were set on CLI.
+func applyInverted(dst, src *bool, cliSet map[string]bool, names ...string) {
+	if src != nil && flagNotSet(cliSet, names...) {
+		*dst = !*src
+	}
+}
+
 // applyFileConfig applies config file values to CLIConfig,
 // skipping fields explicitly set via CLI flags (tracked in cliSet).
 func (c *CLIConfig) applyFileConfig(fc *FileConfig, cliSet map[string]bool) {
@@ -146,150 +177,65 @@ func (c *CLIConfig) applyFileConfig(fc *FileConfig, cliSet map[string]bool) {
 		return
 	}
 
-	// notSet returns true if none of the given flag names were explicitly set on CLI.
-	notSet := func(names ...string) bool {
-		for _, n := range names {
-			if cliSet[n] {
-				return false
-			}
-		}
-		return true
-	}
-
 	// Output options
-	if fc.Output != nil && notSet("output", "o") {
-		c.Output = *fc.Output
-	}
-	if fc.Color != nil && notSet("color", "c") {
-		c.Color = *fc.Color
-	}
-	if fc.TrueColor != nil && notSet("truecolor", "t") {
-		c.TrueColor = *fc.TrueColor
-	}
+	applyOpt(&c.Output, fc.Output, cliSet, "output", "o")
+	applyOpt(&c.Color, fc.Color, cliSet, "color", "c")
+	applyOpt(&c.TrueColor, fc.TrueColor, cliSet, "truecolor", "t")
 
 	// Comparison options
-	if fc.IgnoreOrderChanges != nil && notSet("ignore-order-changes", "i") {
-		c.IgnoreOrderChanges = *fc.IgnoreOrderChanges
-	}
-	if fc.IgnoreWhitespaceChanges != nil && notSet("ignore-whitespace-changes") {
-		c.IgnoreWhitespaceChanges = *fc.IgnoreWhitespaceChanges
-	}
-	if fc.FormatStrings != nil && notSet("format-strings") {
-		c.FormatStrings = *fc.FormatStrings
-	}
-	if fc.IgnoreValueChanges != nil && notSet("ignore-value-changes", "v") {
-		c.IgnoreValueChanges = *fc.IgnoreValueChanges
-	}
-	if fc.DetectKubernetes != nil && notSet("detect-kubernetes") {
-		c.DetectKubernetes = *fc.DetectKubernetes
-	}
-	if fc.DetectRenames != nil && notSet("detect-renames") {
-		c.DetectRenames = *fc.DetectRenames
-	}
-	if fc.IgnoreApiVersion != nil && notSet("ignore-api-version") {
-		c.IgnoreApiVersion = *fc.IgnoreApiVersion
-	}
-	if fc.NoCertInspection != nil && notSet("no-cert-inspection", "x") {
-		c.NoCertInspection = *fc.NoCertInspection
-	}
-	if fc.Swap != nil && notSet("swap") {
-		c.Swap = *fc.Swap
-	}
-	if fc.Unchanged != nil && notSet("unchanged", "u") {
-		c.Unchanged = *fc.Unchanged
-	}
+	applyOpt(&c.IgnoreOrderChanges, fc.IgnoreOrderChanges, cliSet, "ignore-order-changes", "i")
+	applyOpt(&c.IgnoreWhitespaceChanges, fc.IgnoreWhitespaceChanges, cliSet, "ignore-whitespace-changes")
+	applyOpt(&c.FormatStrings, fc.FormatStrings, cliSet, "format-strings")
+	applyOpt(&c.IgnoreValueChanges, fc.IgnoreValueChanges, cliSet, "ignore-value-changes", "v")
+	applyOpt(&c.DetectKubernetes, fc.DetectKubernetes, cliSet, "detect-kubernetes")
+	applyOpt(&c.DetectRenames, fc.DetectRenames, cliSet, "detect-renames")
+	applyOpt(&c.IgnoreApiVersion, fc.IgnoreApiVersion, cliSet, "ignore-api-version")
+	applyOpt(&c.NoCertInspection, fc.NoCertInspection, cliSet, "no-cert-inspection", "x")
+	applyOpt(&c.Swap, fc.Swap, cliSet, "swap")
+	applyOpt(&c.Unchanged, fc.Unchanged, cliSet, "unchanged", "u")
 
 	// Filtering options (replace semantics: CLI replaces config entirely)
-	if len(fc.Filter) > 0 && notSet("filter") {
-		c.Filter = fc.Filter
-	}
-	if len(fc.Exclude) > 0 && notSet("exclude") {
-		c.Exclude = fc.Exclude
-	}
-	if len(fc.FilterRegexp) > 0 && notSet("filter-regexp") {
-		c.FilterRegexp = fc.FilterRegexp
-	}
-	if len(fc.ExcludeRegexp) > 0 && notSet("exclude-regexp") {
-		c.ExcludeRegexp = fc.ExcludeRegexp
-	}
-	if len(fc.AdditionalIdentifiers) > 0 && notSet("additional-identifier") {
-		c.AdditionalIdentifiers = fc.AdditionalIdentifiers
-	}
+	applySlice(&c.Filter, fc.Filter, cliSet, "filter")
+	applySlice(&c.Exclude, fc.Exclude, cliSet, "exclude")
+	applySlice(&c.FilterRegexp, fc.FilterRegexp, cliSet, "filter-regexp")
+	applySlice(&c.ExcludeRegexp, fc.ExcludeRegexp, cliSet, "exclude-regexp")
+	applySlice(&c.AdditionalIdentifiers, fc.AdditionalIdentifiers, cliSet, "additional-identifier")
 
 	// Neat options. Config uses positive truth-table (helm: false ⇒ drop helm),
 	// CLI uses opt-out flags (--no-neat-helm), so polarity is inverted on apply.
 	if fc.Neat != nil {
-		applyInverted := func(name string, src *bool, dst *bool) {
-			if src != nil && notSet(name) {
-				*dst = !*src
-			}
-		}
-		if fc.Neat.Enabled != nil && notSet("neat") {
-			c.Neat = *fc.Neat.Enabled
-		}
-		applyInverted("no-neat-helm", fc.Neat.Helm, &c.NoNeatHelm)
-		applyInverted("no-neat-argocd", fc.Neat.ArgoCD, &c.NoNeatArgoCD)
-		applyInverted("no-neat-flux", fc.Neat.Flux, &c.NoNeatFlux)
-		applyInverted("no-neat-status", fc.Neat.Status, &c.NoNeatStatus)
-		if fc.Neat.Explain != nil && notSet("neat-explain") {
-			c.NeatExplain = *fc.Neat.Explain
-		}
-		if len(fc.Neat.StripPath) > 0 && notSet("neat-strip-path") {
-			c.NeatStripPath = fc.Neat.StripPath
-		}
+		applyOpt(&c.Neat, fc.Neat.Enabled, cliSet, "neat")
+		applyInverted(&c.NoNeatHelm, fc.Neat.Helm, cliSet, "no-neat-helm")
+		applyInverted(&c.NoNeatArgoCD, fc.Neat.ArgoCD, cliSet, "no-neat-argocd")
+		applyInverted(&c.NoNeatFlux, fc.Neat.Flux, cliSet, "no-neat-flux")
+		applyInverted(&c.NoNeatStatus, fc.Neat.Status, cliSet, "no-neat-status")
+		applyOpt(&c.NeatExplain, fc.Neat.Explain, cliSet, "neat-explain")
+		applySlice(&c.NeatStripPath, fc.Neat.StripPath, cliSet, "neat-strip-path")
 	}
 
 	// Sensitive value masking options
-	if fc.MaskSecrets != nil && notSet("mask-secrets") {
-		c.MaskSecrets = *fc.MaskSecrets
-	}
-	if len(fc.MaskPaths) > 0 && notSet("mask-path") {
-		c.MaskPaths = fc.MaskPaths
-	}
-	if len(fc.MaskPathRegexp) > 0 && notSet("mask-path-regexp") {
-		c.MaskPathRegexp = fc.MaskPathRegexp
-	}
-	if fc.MaskPlaceholder != nil && notSet("mask-placeholder") {
-		c.MaskPlaceholder = *fc.MaskPlaceholder
-	}
+	applyOpt(&c.MaskSecrets, fc.MaskSecrets, cliSet, "mask-secrets")
+	applySlice(&c.MaskPaths, fc.MaskPaths, cliSet, "mask-path")
+	applySlice(&c.MaskPathRegexp, fc.MaskPathRegexp, cliSet, "mask-path-regexp")
+	applyOpt(&c.MaskPlaceholder, fc.MaskPlaceholder, cliSet, "mask-placeholder")
 
 	// Display options
-	if fc.OmitHeader != nil && notSet("omit-header", "b") {
-		c.OmitHeader = *fc.OmitHeader
-	}
-	if fc.UseGoPatchStyle != nil && notSet("use-go-patch-style", "g") {
-		c.UseGoPatchStyle = *fc.UseGoPatchStyle
-	}
-	if fc.MultiLineContextLines != nil && notSet("multi-line-context-lines") {
-		c.MultiLineContextLines = *fc.MultiLineContextLines
-	}
+	applyOpt(&c.OmitHeader, fc.OmitHeader, cliSet, "omit-header", "b")
+	applyOpt(&c.UseGoPatchStyle, fc.UseGoPatchStyle, cliSet, "use-go-patch-style", "g")
+	applyOpt(&c.MultiLineContextLines, fc.MultiLineContextLines, cliSet, "multi-line-context-lines")
 
 	// Chroot options
-	if fc.Chroot != nil && notSet("chroot") {
-		c.Chroot = *fc.Chroot
-	}
-	if fc.ChrootFrom != nil && notSet("chroot-of-from") {
-		c.ChrootFrom = *fc.ChrootFrom
-	}
-	if fc.ChrootTo != nil && notSet("chroot-of-to") {
-		c.ChrootTo = *fc.ChrootTo
-	}
-	if fc.ChrootListToDocuments != nil && notSet("chroot-list-to-documents") {
-		c.ChrootListToDocuments = *fc.ChrootListToDocuments
-	}
+	applyOpt(&c.Chroot, fc.Chroot, cliSet, "chroot")
+	applyOpt(&c.ChrootFrom, fc.ChrootFrom, cliSet, "chroot-of-from")
+	applyOpt(&c.ChrootTo, fc.ChrootTo, cliSet, "chroot-of-to")
+	applyOpt(&c.ChrootListToDocuments, fc.ChrootListToDocuments, cliSet, "chroot-list-to-documents")
 
 	// AI Summary options
-	if fc.Summary != nil && notSet("summary", "S") {
-		c.Summary = *fc.Summary
-	}
-	if fc.SummaryModel != nil && notSet("summary-model") {
-		c.SummaryModel = *fc.SummaryModel
-	}
+	applyOpt(&c.Summary, fc.Summary, cliSet, "summary", "S")
+	applyOpt(&c.SummaryModel, fc.SummaryModel, cliSet, "summary-model")
 
 	// Exit code behavior
-	if fc.SetExitCode != nil && notSet("set-exit-code", "s") {
-		c.SetExitCode = *fc.SetExitCode
-	}
+	applyOpt(&c.SetExitCode, fc.SetExitCode, cliSet, "set-exit-code", "s")
 }
 
 // loadColorPalette builds a custom color palette from config file and environment variables.
@@ -298,48 +244,40 @@ func loadColorPalette(fc *FileConfig) (*diffyml.CustomColorPalette, error) {
 	palette := diffyml.DefaultCustomColorPalette()
 	anyCustom := false
 
-	applyColor := func(name, envVar string, cfgVal *string, target **diffyml.CustomColor) error {
-		spec := os.Getenv(envVar)
-		source := envVar
-		if spec == "" && cfgVal != nil {
-			spec = *cfgVal
-			source = "config file colors." + name
+	var colors ColorOverrides
+	if fc != nil && fc.Colors != nil {
+		colors = *fc.Colors
+	}
+
+	entries := []struct {
+		name   string
+		envVar string
+		cfgVal *string
+		target **diffyml.CustomColor
+	}{
+		{"added", "DIFFYML_COLOR_ADDED", colors.Added, &palette.Added},
+		{"removed", "DIFFYML_COLOR_REMOVED", colors.Removed, &palette.Removed},
+		{"modified", "DIFFYML_COLOR_MODIFIED", colors.Modified, &palette.Modified},
+		{"context", "DIFFYML_COLOR_CONTEXT", colors.Context, &palette.Context},
+		{"doc-name", "DIFFYML_COLOR_DOC_NAME", colors.DocName, &palette.DocName},
+	}
+
+	for _, e := range entries {
+		spec := os.Getenv(e.envVar)
+		source := e.envVar
+		if spec == "" && e.cfgVal != nil {
+			spec = *e.cfgVal
+			source = "config file colors." + e.name
 		}
 		if spec == "" {
-			return nil
+			continue
 		}
 		c, err := diffyml.ParseColor(spec)
 		if err != nil {
-			return fmt.Errorf("invalid %s color (from %s): %w", name, source, err)
+			return nil, fmt.Errorf("invalid %s color (from %s): %w", e.name, source, err)
 		}
-		*target = c
+		*e.target = c
 		anyCustom = true
-		return nil
-	}
-
-	var added, removed, modified, context, docName *string
-	if fc != nil && fc.Colors != nil {
-		added = fc.Colors.Added
-		removed = fc.Colors.Removed
-		modified = fc.Colors.Modified
-		context = fc.Colors.Context
-		docName = fc.Colors.DocName
-	}
-
-	if err := applyColor("added", "DIFFYML_COLOR_ADDED", added, &palette.Added); err != nil {
-		return nil, err
-	}
-	if err := applyColor("removed", "DIFFYML_COLOR_REMOVED", removed, &palette.Removed); err != nil {
-		return nil, err
-	}
-	if err := applyColor("modified", "DIFFYML_COLOR_MODIFIED", modified, &palette.Modified); err != nil {
-		return nil, err
-	}
-	if err := applyColor("context", "DIFFYML_COLOR_CONTEXT", context, &palette.Context); err != nil {
-		return nil, err
-	}
-	if err := applyColor("doc-name", "DIFFYML_COLOR_DOC_NAME", docName, &palette.DocName); err != nil {
-		return nil, err
 	}
 
 	if !anyCustom {

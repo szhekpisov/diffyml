@@ -12,61 +12,6 @@ import (
 
 // Tests targeting remaining coverage gaps identified by gomutants mutation testing.
 
-// --- deepEqual: *OrderedMap different lengths ---
-
-func TestDeepEqual_OrderedMaps_DifferentLengths(t *testing.T) {
-	a := &OrderedMap{Values: map[string]any{"x": 1, "y": 2}}
-	b := &OrderedMap{Values: map[string]any{"x": 1}}
-	if deepEqual(a, b, &Options{}) {
-		t.Error("expected OrderedMaps with different lengths to not be deepEqual")
-	}
-}
-
-// --- deepEqual: []any slice case ---
-
-func TestDeepEqual_Slices_Equal(t *testing.T) {
-	a := []any{"x", "y", "z"}
-	b := []any{"x", "y", "z"}
-	if !deepEqual(a, b, &Options{}) {
-		t.Error("expected equal slices to be deepEqual")
-	}
-}
-
-func TestDeepEqual_Slices_DifferentValues(t *testing.T) {
-	a := []any{"x", "y"}
-	b := []any{"x", "z"}
-	if deepEqual(a, b, &Options{}) {
-		t.Error("expected slices with different values to not be deepEqual")
-	}
-}
-
-func TestDeepEqual_Slices_DifferentLengths(t *testing.T) {
-	a := []any{"x"}
-	b := []any{"x", "y"}
-	if deepEqual(a, b, &Options{}) {
-		t.Error("expected slices with different lengths to not be deepEqual")
-	}
-}
-
-func TestDeepEqual_Slices_Nested(t *testing.T) {
-	a := []any{[]any{"a", "b"}}
-	b := []any{[]any{"a", "b"}}
-	if !deepEqual(a, b, &Options{}) {
-		t.Error("expected nested equal slices to be deepEqual")
-	}
-}
-
-// --- extractPathOrder: map[string]any branch ---
-
-// TestExtractPathOrder_PlainMap/_PlainMapNested were removed: they pinned the
-// pathWalker's plain map[string]any branch, which is unreachable in the
-// node-pipeline pipeline (yaml.Decode always produces MappingNode -> *OrderedMap).
-// MappingNode coverage is exercised by the equivalent tests in diffyml_test.go.
-func TestExtractPathOrder_DroppedPlainMap_Placeholder(t *testing.T) {
-	// Intentionally empty: documentation marker for the deletion above.
-	_ = t
-}
-
 // --- areListItemsHeterogeneous: map[string]any items ---
 
 func TestAreSequenceItemsHeterogeneous_DifferentSingleKeys(t *testing.T) {
@@ -188,7 +133,7 @@ func TestCompareSequenceNodesByIdentifier_NoIDFallback(t *testing.T) {
 - shared-scalar
 `)[0])
 
-	diffs := compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to)
 
 	// "a" matched by name → modified value (1 → 2)
 	// "shared-scalar" matched by deepEqual in fallback → no diff
@@ -227,7 +172,7 @@ func TestExtractPathOrder_MappingIndexIncrement(t *testing.T) {
 	// with index-- all parent path indices would collapse, breaking strict
 	// ordering. YAML key order is preserved (no alpha sort under nodes).
 	docs := nodesFromYAMLT(t, "alpha:\n  child1: v1\nbeta:\n  child2: v2\ngamma:\n  child3: v3\n")
-	order := extractPathOrder(docs, nil, nil)
+	order := extractPathOrder(docs, nil, nil, nil, nil)
 
 	if order["alpha"] >= order["beta"] {
 		t.Errorf("expected alpha (%d) < beta (%d)", order["alpha"], order["beta"])
@@ -451,7 +396,7 @@ func TestComputeLineDiff_IdenticalLines(t *testing.T) {
 func TestCompareSequenceNodesPositional_ToLonger(t *testing.T) {
 	from := resolveNode(nodesFromYAMLT(t, "- a\n- b\n")[0])
 	to := resolveNode(nodesFromYAMLT(t, "- a\n- b\n- c\n- d\n")[0])
-	diffs := compareSequenceNodesPositional(DiffPath{"list"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesPositional(DiffPath{"list"}, from, to)
 
 	added := 0
 	for _, d := range diffs {
@@ -467,7 +412,7 @@ func TestCompareSequenceNodesPositional_ToLonger(t *testing.T) {
 func TestCompareSequenceNodesPositional_FromLonger(t *testing.T) {
 	from := resolveNode(nodesFromYAMLT(t, "- a\n- b\n- c\n")[0])
 	to := resolveNode(nodesFromYAMLT(t, "- a\n")[0])
-	diffs := compareSequenceNodesPositional(DiffPath{"list"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesPositional(DiffPath{"list"}, from, to)
 
 	removed := 0
 	for _, d := range diffs {
@@ -523,22 +468,22 @@ func TestComputeLineDiff_MatchAtLastPosition(t *testing.T) {
 }
 
 func TestDetectRenames_AsymmetricTiebreaker(t *testing.T) {
-	// Kills sort tiebreaker mutations in rename.go (lines 165, 167-168)
+	// Kills sort tiebreaker mutations in rename.go
 	// With 3×2 identical ConfigMaps, all 6 pairs have the same score.
 	// Mutations that invert the fromIdx tiebreaker change greedy assignment:
 	// normal → {0:0, 1:1}, remaining=[2]; reversed → {2:0, 1:1}, remaining=[0]
-	from := []any{
-		mkK8sConfigMap("cm", []string{"key1", "key2", "key3"}),
-		mkK8sConfigMap("cm", []string{"key1", "key2", "key3"}),
-		mkK8sConfigMap("cm", []string{"key1", "key2", "key3"}),
+	from := []*yaml.Node{
+		mkK8sConfigMapNode("cm", []string{"key1", "key2", "key3"}),
+		mkK8sConfigMapNode("cm", []string{"key1", "key2", "key3"}),
+		mkK8sConfigMapNode("cm", []string{"key1", "key2", "key3"}),
 	}
-	to := []any{
-		mkK8sConfigMap("cm", []string{"key1", "key2", "key3"}),
-		mkK8sConfigMap("cm", []string{"key1", "key2", "key3"}),
+	to := []*yaml.Node{
+		mkK8sConfigMapNode("cm", []string{"key1", "key2", "key3"}),
+		mkK8sConfigMapNode("cm", []string{"key1", "key2", "key3"}),
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainingFrom, _ := detectRenames(from, to, []int{0, 1, 2}, []int{0, 1}, opts)
+	matched, remainingFrom, _ := detectRenames(from, to, []int{0, 1, 2}, []int{0, 1}, opts, newAliasBudget(from, to))
 
 	if len(matched) != 2 {
 		t.Fatalf("expected 2 matches, got %d", len(matched))
@@ -551,7 +496,7 @@ func TestDetectRenames_AsymmetricTiebreaker(t *testing.T) {
 	}
 }
 
-func TestDetectK8sDocsCached_OnlyToHasK8s(t *testing.T) {
+func TestHasKubernetesDocNode_OnlyToHasK8s(t *testing.T) {
 	from := nodesFromYAMLT(t, "key: value\n")
 	to := nodesFromYAMLT(t, `
 apiVersion: v1
@@ -559,32 +504,11 @@ kind: Service
 metadata:
   name: svc
 `)
-	fromDocs, toDocs, ok := detectK8sDocsCached(from, to)
-	if !ok {
+	if hasKubernetesDocNode(from) {
+		t.Error("expected from to have no K8s documents")
+	}
+	if !hasKubernetesDocNode(to) {
 		t.Fatal("expected detection to succeed when only 'to' has K8s documents")
-	}
-	if len(fromDocs) != len(from) || len(toDocs) != len(to) {
-		t.Errorf("cached views must mirror node slice lengths; got fromDocs=%d toDocs=%d", len(fromDocs), len(toDocs))
-	}
-}
-
-func TestGetIdentifier_PlainMap(t *testing.T) {
-	m := map[string]any{"name": "myapp", "value": "1"}
-	id := getIdentifier(m, nil)
-	if id != "myapp" {
-		t.Errorf("expected 'myapp', got %v", id)
-	}
-}
-
-func TestDeepEqual_BothNil(t *testing.T) {
-	if !deepEqual(nil, nil, &Options{}) {
-		t.Error("deepEqual(nil, &Options{}) should be true")
-	}
-}
-
-func TestDeepEqual_TypeMismatch(t *testing.T) {
-	if deepEqual("str", 42, &Options{}) {
-		t.Error("deepEqual with different types should be false")
 	}
 }
 
@@ -605,7 +529,7 @@ func TestCompareSequenceNodesByIdentifier_NoIDMatchedSkip(t *testing.T) {
 - shared-b
 `)[0])
 
-	diffs := compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to)
 	for _, d := range diffs {
 		if d.Type == DiffRemoved || d.Type == DiffAdded {
 			t.Errorf("unexpected diff: %+v", d)
@@ -628,7 +552,7 @@ func TestCompareSequenceNodesByIdentifier_NoIDExcessAdded(t *testing.T) {
 - new-b
 `)[0])
 
-	diffs := compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to)
 
 	// "only-in-from" vs "new-a" → positional modification
 	// "new-b" has no counterpart → added
@@ -664,7 +588,7 @@ func TestCompareUnidentifiedItems_CursorSkipMatchedTo(t *testing.T) {
 - only-to
 `)[0])
 
-	diffs := compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to)
 
 	// "shared" matches exactly. Remaining: "only-from" vs "only-to" → modification.
 	var modified int
@@ -693,7 +617,7 @@ func TestCompareUnidentifiedItems_ExcessFromWithMatchedSkip(t *testing.T) {
 - shared
 `)[0])
 
-	diffs := compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"items"}, from, to)
 
 	// "shared" matches exactly. Remaining from: ["removed-a", "removed-b"] vs to: [].
 	// Both are excess → 2 modifications? No — no to items left, so "removed-a" has
@@ -877,11 +801,16 @@ func TestApplyChrootToDocs_EmptyPath(t *testing.T) {
 // --- comparator.go: detectListOrderChanges with non-unique IDs ---
 
 func TestDetectListOrderChanges_NonUniqueIDs(t *testing.T) {
-	// Duplicate IDs → fromIDs length != fromIndex length → return nil
-	fromIDs := []any{"a", "a", "b"}
-	fromIndex := map[any]int{"a": 0, "b": 2} // len=2, but fromIDs len=3
-	toIndex := map[any]int{"a": 0, "b": 1}
-	result := detectListOrderChanges(DiffPath{"items"}, fromIDs, fromIndex, toIndex, 2)
+	// Duplicate IDs → idCount != len(byID) → return nil
+	from := seqIDIndex{
+		byID:   map[any]int{"a": 1, "b": 2},
+		itemID: []any{"a", "a", "b"},
+	}
+	to := seqIDIndex{
+		byID:   map[any]int{"a": 0, "b": 1},
+		itemID: []any{"a", "b"},
+	}
+	result := detectListOrderChanges(DiffPath{"items"}, from, to)
 	if result != nil {
 		t.Error("expected nil for non-unique IDs")
 	}
@@ -1007,53 +936,13 @@ func TestNavigateToPath_IndexOnNonList(t *testing.T) {
 func TestDetectK8sOrderChanges_SameOrder(t *testing.T) {
 	// Two matched docs in the same order → orderChanged is false → return nil
 	matched := map[int]int{0: 0, 1: 1}
-	from := []any{
-		&OrderedMap{
-			Keys:   []string{"apiVersion", "kind", "metadata"},
-			Values: map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": &OrderedMap{Keys: []string{"name"}, Values: map[string]any{"name": "svc1"}}},
-		},
-		&OrderedMap{
-			Keys:   []string{"apiVersion", "kind", "metadata"},
-			Values: map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": &OrderedMap{Keys: []string{"name"}, Values: map[string]any{"name": "svc2"}}},
-		},
+	from := []*yaml.Node{
+		nodeFromYAML(t, "apiVersion: v1\nkind: Service\nmetadata:\n  name: svc1\n"),
+		nodeFromYAML(t, "apiVersion: v1\nkind: Service\nmetadata:\n  name: svc2\n"),
 	}
 	result := detectK8sOrderChanges(matched, from, false)
 	if result != nil {
 		t.Error("expected nil when docs are in same order")
-	}
-}
-
-// --- deepEqual: type mismatch branches ---
-
-func TestDeepEqual_TypeMismatch_OrderedMapVsString(t *testing.T) {
-	om := NewOrderedMap()
-	om.Keys = append(om.Keys, "k")
-	om.Values["k"] = "v"
-	if deepEqual(om, "not-a-map", &Options{}) {
-		t.Error("expected false for *OrderedMap vs string")
-	}
-}
-
-func TestDeepEqual_TypeMismatch_MapVsString(t *testing.T) {
-	m := map[string]any{"k": "v"}
-	if deepEqual(m, "not-a-map", &Options{}) {
-		t.Error("expected false for map vs string")
-	}
-}
-
-func TestDeepEqual_TypeMismatch_SliceVsString(t *testing.T) {
-	s := []any{"a", "b"}
-	if deepEqual(s, "not-a-slice", &Options{}) {
-		t.Error("expected false for slice vs string")
-	}
-}
-
-func TestDeepEqual_TypeMismatch_ScalarTypes(t *testing.T) {
-	if deepEqual("hello", 42, &Options{}) {
-		t.Error("expected false for string vs int")
-	}
-	if deepEqual(3.14, true, &Options{}) {
-		t.Error("expected false for float64 vs bool")
 	}
 }
 
@@ -1379,18 +1268,15 @@ func TestSortDiffsWithOrder_SingleElement(t *testing.T) {
 	}
 }
 
-// --- compareByExactOrParentOrderCached: !okI && okJ branch ---
+// --- compareDiffSortKeys: !a.hasExact && b.hasExact branch ---
 
-func TestCompareByExactOrParentOrderCached_OnlyJInOrder(t *testing.T) {
-	pathOrder := map[string]int{"known": 0}
-	result := compareByExactOrParentOrderCached(
-		"unknown", "known",
-		DiffPath{"unknown"}, DiffPath{"known"},
-		pathOrder,
-		func(path DiffPath) (int, bool) { return 0, false },
+func TestCompareDiffSortKeys_OnlySecondInOrder(t *testing.T) {
+	result := compareDiffSortKeys(
+		diffSortKey{root: "root", pathStr: "root.unknown", hasExact: false},
+		diffSortKey{root: "root", pathStr: "root.known", hasExact: true, exactOrder: 0},
 	)
 	if result != 1 {
-		t.Errorf("expected 1 when only J is in pathOrder, got %d", result)
+		t.Errorf("expected 1 when only second key is in pathOrder, got %d", result)
 	}
 }
 

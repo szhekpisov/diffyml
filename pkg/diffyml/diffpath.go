@@ -13,7 +13,18 @@ type DiffPath []string
 // Segments containing dots are bracket-quoted (e.g., [helm.sh/chart]).
 // Document index segments like [0] are written as-is without a preceding dot.
 func (p DiffPath) String() string {
+	if len(p) == 0 {
+		return ""
+	}
+	n := len(p) - 1
+	for _, seg := range p {
+		n += len(seg)
+		if strings.Contains(seg, ".") {
+			n += 2
+		}
+	}
 	var sb strings.Builder
+	sb.Grow(n)
 	for _, seg := range p {
 		switch {
 		case strings.Contains(seg, "."):
@@ -113,12 +124,8 @@ func (p DiffPath) IsBareDocIndex() bool {
 	if len(p) != 1 {
 		return false
 	}
-	seg := p[0]
-	if !strings.HasPrefix(seg, "[") || !strings.HasSuffix(seg, "]") {
-		return false
-	}
-	_, err := strconv.Atoi(seg[1 : len(seg)-1])
-	return err == nil
+	_, ok := p.DocIndex()
+	return ok
 }
 
 // DocIndex returns the document index from the first segment if it's a [N] segment.
@@ -167,4 +174,12 @@ func (p DiffPath) DocIndexPrefix() (int, DiffPath, bool) {
 		return 0, p, false
 	}
 	return idx, p[1:], true
+}
+
+// withoutDocIndex returns the path with any leading document index segment ([N]) removed.
+func (p DiffPath) withoutDocIndex() DiffPath {
+	if _, ok := p.DocIndex(); ok {
+		return p[1:]
+	}
+	return p
 }

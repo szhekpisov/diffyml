@@ -10,10 +10,7 @@
 // appears in the report — only the value is replaced with the placeholder.
 package diffyml
 
-import (
-	"maps"
-	"regexp"
-)
+import "regexp"
 
 // DefaultMaskPlaceholder is the value substituted into masked diffs when
 // MaskOptions.Placeholder is empty.
@@ -66,7 +63,7 @@ func MaskDifferences(diffs []Difference, opts MaskOptions) ([]Difference, error)
 			continue
 		}
 
-		bases := maskPathAliases(diffs[i].Path)
+		bases := []DiffPath{diffs[i].Path.withoutDocIndex()}
 		diffs[i].From = maskValueAtPaths(diffs[i].From, bases, opts, regex, placeholder)
 		diffs[i].To = maskValueAtPaths(diffs[i].To, bases, opts, regex, placeholder)
 
@@ -111,13 +108,6 @@ func secretMaskScopeFor(d Difference, opts MaskOptions) maskScope {
 	return maskScopeNone
 }
 
-func maskPathAliases(path DiffPath) []DiffPath {
-	if _, ok := path.DocIndex(); ok {
-		path = path[1:]
-	}
-	return []DiffPath{path}
-}
-
 // maskValueAtPaths selectively masks descendants of a collapsed structured
 // diff. aliases contains every supported spelling of the current value's path
 // (numeric and identifier list segments); a match at the current path masks the
@@ -126,35 +116,20 @@ func maskValueAtPaths(value any, aliases []DiffPath, opts MaskOptions, regex []*
 	if anyAliasMatches(aliases, opts.MaskPaths, regex) {
 		return maskValueRecursive(value, placeholder)
 	}
-
-	switch val := value.(type) {
-	case *OrderedMap:
-		out := &OrderedMap{
-			Keys:   append([]string(nil), val.Keys...),
-			Values: maps.Clone(val.Values),
-		}
-		for _, key := range val.Keys {
-			childAliases := mappingValuePathAliases(aliases, key)
-			out.Values[key] = maskValueAtPaths(val.Values[key], childAliases, opts, regex, placeholder)
-		}
+	if out, ok := transformMapValues(value, func(key string, child any) any {
+		return maskValueAtPaths(child, mappingValuePathAliases(aliases, key), opts, regex, placeholder)
+	}); ok {
 		return out
-	case map[string]any:
-		out := make(map[string]any, len(val))
-		for key, child := range val {
-			childAliases := mappingValuePathAliases(aliases, key)
-			out[key] = maskValueAtPaths(child, childAliases, opts, regex, placeholder)
-		}
-		return out
-	case []any:
+	}
+	if val, ok := value.([]any); ok {
 		out := make([]any, len(val))
 		for i, child := range val {
 			childAliases := sequenceValuePathAliases(aliases, child, i, opts.AdditionalIdentifiers)
 			out[i] = maskValueAtPaths(child, childAliases, opts, regex, placeholder)
 		}
 		return out
-	default:
-		return value
 	}
+	return value
 }
 
 // maskValueRecursive returns a copy of v with every scalar leaf replaced by
@@ -164,31 +139,19 @@ func maskValueRecursive(v any, placeholder string) any {
 	if v == nil {
 		return nil
 	}
-	switch val := v.(type) {
-	case *OrderedMap:
-		out := &OrderedMap{
-			Keys:   append([]string(nil), val.Keys...),
-			Values: make(map[string]any, len(val.Values)),
-		}
-		for k, sub := range val.Values {
-			out.Values[k] = maskValueRecursive(sub, placeholder)
-		}
+	if out, ok := transformMapValues(v, func(_ string, sub any) any {
+		return maskValueRecursive(sub, placeholder)
+	}); ok {
 		return out
-	case map[string]any:
-		out := make(map[string]any, len(val))
-		for k, sub := range val {
-			out[k] = maskValueRecursive(sub, placeholder)
-		}
-		return out
-	case []any:
+	}
+	if val, ok := v.([]any); ok {
 		out := make([]any, len(val))
 		for i, sub := range val {
 			out[i] = maskValueRecursive(sub, placeholder)
 		}
 		return out
-	default:
-		return placeholder
 	}
+	return placeholder
 }
 
 // maskSecretSubtrees returns a shallow copy of v in which only the values under
@@ -196,61 +159,26 @@ func maskValueRecursive(v any, placeholder string) any {
 // preserved by reference. Used when an entire Secret document is added or
 // removed.
 func maskSecretSubtrees(v any, placeholder string) any {
-	if v == nil {
-		return nil
-	}
-	switch val := v.(type) {
-	case *OrderedMap:
-		out := &OrderedMap{
-			Keys:   append([]string(nil), val.Keys...),
-			Values: make(map[string]any, len(val.Values)),
+	if out, ok := transformMapValues(v, func(k string, sub any) any {
+		if secretMaskedKeys[k] {
+			return maskValueRecursive(sub, placeholder)
 		}
-		for k, sub := range val.Values {
-			if secretMaskedKeys[k] {
-				out.Values[k] = maskValueRecursive(sub, placeholder)
-			} else {
-				out.Values[k] = sub
-			}
-		}
+		return sub
+	}); ok {
 		return out
-	case map[string]any:
-		out := make(map[string]any, len(val))
-		for k, sub := range val {
-			if secretMaskedKeys[k] {
-				out[k] = maskValueRecursive(sub, placeholder)
-			} else {
-				out[k] = sub
-			}
-		}
-		return out
-	default:
-		return v
 	}
-}
-
-// pathWithoutDocIndex renders the diff path without a leading document-index
-// segment like "[0]". The result is what users specify with --mask-path.
-func pathWithoutDocIndex(p DiffPath) string {
-	if _, ok := p.DocIndex(); ok {
-		return p[1:].String()
-	}
-	return p.String()
+	return v
 }
 
 // firstFieldAfterDocIndex returns the first non-document-index segment of the
 // path, e.g. "data" for both "data.password" and "[0].data.password". Returns
 // ("", false) if no field segment exists.
 func firstFieldAfterDocIndex(p DiffPath) (string, bool) {
-	if _, ok := p.DocIndex(); ok {
-		if len(p) < 2 {
-			return "", false
-		}
-		return p[1], true
-	}
-	if len(p) == 0 {
+	stripped := p.withoutDocIndex()
+	if len(stripped) == 0 {
 		return "", false
 	}
-	return p[0], true
+	return stripped[0], true
 }
 
 // isWholeDocumentPath reports whether the path refers to a whole document rather

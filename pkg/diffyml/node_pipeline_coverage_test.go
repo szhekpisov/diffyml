@@ -46,13 +46,13 @@ func TestCompareNodes_KindMismatch_IgnoreValueChanges(t *testing.T) {
 	}
 
 	opts := &Options{IgnoreValueChanges: true}
-	diffs := compareNodes(DiffPath{"key"}, fromVal, toVal, opts)
+	diffs := newDocComparator(opts, nil).compareNodes(DiffPath{"key"}, fromVal, toVal)
 	if len(diffs) != 0 {
 		t.Errorf("with IgnoreValueChanges the kind-mismatch must be suppressed, got %v", diffs)
 	}
 
 	// Sanity: without IgnoreValueChanges the same call emits a DiffModified.
-	diffs = compareNodes(DiffPath{"key"}, fromVal, toVal, &Options{})
+	diffs = newDocComparator(&Options{}, nil).compareNodes(DiffPath{"key"}, fromVal, toVal)
 	if len(diffs) != 1 || diffs[0].Type != DiffModified {
 		t.Errorf("without IgnoreValueChanges expected one DiffModified, got %v", diffs)
 	}
@@ -90,7 +90,7 @@ items:
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := extractPathOrder(nodes, nil, &Options{})
+	order := extractPathOrder(nodes, nil, &Options{}, nil, nil)
 	// The aliased item should have been walked through; its keys appear in
 	// the path-order map under the appropriate parent.
 	if _, ok := order["items.x.v"]; !ok {
@@ -194,16 +194,5 @@ func TestResolveMappingMergeKeys_OuterCycleGuard(t *testing.T) {
 	resolveMappingMergeKeys(host, cycles) // must early-return, no-op
 	if &host.Content[0] != &contentBefore[0] {
 		t.Error("Content should be untouched when the outer cycles guard fires")
-	}
-}
-
-// TestGetIdentifier_NonMapReturnsNil covers the trailing nil-return when the
-// value is not a *OrderedMap or map[string]any.
-func TestGetIdentifier_NonMapReturnsNil(t *testing.T) {
-	if got := getIdentifier("not-a-map", nil); got != nil {
-		t.Errorf("expected nil for non-map input, got %v", got)
-	}
-	if got := getIdentifier(42, &Options{AdditionalIdentifiers: []string{"x"}}); got != nil {
-		t.Errorf("expected nil for int input, got %v", got)
 	}
 }

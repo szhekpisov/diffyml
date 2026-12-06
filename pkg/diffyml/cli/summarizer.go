@@ -200,18 +200,13 @@ func diffTypeLabel(dt diffyml.DiffType) string {
 	}
 }
 
-// remainingPromptItems counts changes and files that have not yet been written.
-// diffIndex is the first unwritten difference in groups[groupIndex].
-func remainingPromptItems(groups []diffyml.DiffGroup, groupIndex, diffIndex int) (changes, files int) {
-	for i := groupIndex; i < len(groups); i++ {
-		start := 0
-		if i == groupIndex {
-			start = diffIndex
-		}
-		if start >= len(groups[i].Diffs) {
+// countPromptItems counts total differences and non-empty file groups.
+func countPromptItems(groups []diffyml.DiffGroup) (changes, files int) {
+	for _, g := range groups {
+		if len(g.Diffs) == 0 {
 			continue
 		}
-		changes += len(groups[i].Diffs) - start
+		changes += len(g.Diffs)
 		files++
 	}
 	return changes, files
@@ -232,78 +227,70 @@ func truncationMarker(remainingChanges, remainingFiles int) string {
 	)
 }
 
-// buildTruncatedPrompt rebuilds an oversized prompt while reserving space for
-// an exact truncation marker. Only complete headers and differences are
-// written, so the marker's remaining-change count always matches the content.
-func buildTruncatedPrompt(groups []diffyml.DiffGroup) string {
+// buildPrompt serializes DiffGroups into structured text for the API while
+// keeping the complete request prompt within maxPromptLen bytes. In a single
+// pass it tracks the latest safe truncation checkpoint (where a header or
+// complete difference still leaves room for the exact truncation marker), so if
+// the full prompt overflows maxPromptLen it rolls back cleanly without
+// re-serializing.
+func buildPrompt(groups []diffyml.DiffGroup) string {
 	var sb strings.Builder
-	remainingChanges, remainingFiles := remainingPromptItems(groups, 0, 0)
+	remainingChanges, remainingFiles := countPromptItems(groups)
+
+	safeLen := 0
+	safeMarker := ""
+	if remainingChanges > 0 {
+		safeMarker = truncationMarker(remainingChanges, remainingFiles)
+	}
+	stoppedTrunc := false
 
 	for _, group := range groups {
-		marker := truncationMarker(remainingChanges, remainingFiles)
 		header := fmt.Sprintf("File: %s\n", group.FilePath)
-		if sb.Len()+len(header)+len(marker) > maxPromptLen {
-			return sb.String() + marker
+		if sb.Len()+len(header) > maxPromptLen {
+			return sb.String()[:safeLen] + safeMarker
+		}
+		if !stoppedTrunc && sb.Len()+len(header)+len(safeMarker) > maxPromptLen {
+			stoppedTrunc = true
 		}
 		sb.WriteString(header)
+		if !stoppedTrunc {
+			safeLen = sb.Len()
+		}
 
 		for diffIndex, diff := range group.Diffs {
 			from := diffyml.SerializeValue(diff.From)
 			to := diffyml.SerializeValue(diff.To)
 			line := fmt.Sprintf("- [%s] %s: %q → %q\n", diffTypeLabel(diff.Type), diff.Path, from, to)
+			if sb.Len()+len(line) > maxPromptLen {
+				return sb.String()[:safeLen] + safeMarker
+			}
 
 			changesAfter := remainingChanges - 1
 			filesAfter := remainingFiles
 			if diffIndex == len(group.Diffs)-1 {
 				filesAfter--
 			}
-
 			reserved := ""
 			if changesAfter > 0 {
 				reserved = truncationMarker(changesAfter, filesAfter)
 			}
-			if sb.Len()+len(line)+len(reserved) > maxPromptLen {
-				return sb.String() + marker
-			}
 
+			if !stoppedTrunc && sb.Len()+len(line)+len(reserved) > maxPromptLen {
+				stoppedTrunc = true
+			}
 			sb.WriteString(line)
 			remainingChanges = changesAfter
 			remainingFiles = filesAfter
-			marker = reserved
-		}
-
-		if sb.Len()+1+len(marker) <= maxPromptLen {
-			sb.WriteByte('\n')
-		}
-	}
-
-	return sb.String()
-}
-
-// buildPrompt serializes DiffGroups into structured text for the API while
-// keeping the complete request prompt within maxPromptLen bytes. It writes one
-// difference at a time so a single large file cannot bypass the limit.
-func buildPrompt(groups []diffyml.DiffGroup) string {
-	var sb strings.Builder
-
-	for _, group := range groups {
-		header := fmt.Sprintf("File: %s\n", group.FilePath)
-		if sb.Len()+len(header) > maxPromptLen {
-			return buildTruncatedPrompt(groups)
-		}
-		sb.WriteString(header)
-
-		for _, diff := range group.Diffs {
-			from := diffyml.SerializeValue(diff.From)
-			to := diffyml.SerializeValue(diff.To)
-			line := fmt.Sprintf("- [%s] %s: %q → %q\n", diffTypeLabel(diff.Type), diff.Path, from, to)
-			if sb.Len()+len(line) > maxPromptLen {
-				return buildTruncatedPrompt(groups)
+			if !stoppedTrunc {
+				safeLen = sb.Len()
+				safeMarker = reserved
 			}
-			sb.WriteString(line)
 		}
 
 		if sb.Len() < maxPromptLen {
+			if !stoppedTrunc && sb.Len()+1+len(safeMarker) <= maxPromptLen {
+				safeLen = sb.Len() + 1
+			}
 			sb.WriteByte('\n')
 		}
 	}

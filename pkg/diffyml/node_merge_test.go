@@ -9,16 +9,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestResolveMergeKeys_NodeToInterfaceEquivalence is the contract test for
-// Stage 2: for every merge-key shape we care about, running nodeToInterface
-// on the resolveMergeKeys-rewritten tree must equal running it on the raw
-// tree (which carries the legacy merge handling inside nodeToInterfaceImpl).
-// This pins that the parse-time rewrite is observationally indistinguishable
-// from the previous on-the-fly merge resolution.
-func TestResolveMergeKeys_NodeToInterfaceEquivalence(t *testing.T) {
+// TestResolveMergeKeys_Semantics verifies every merge-key shape against the
+// expected materialized *OrderedMap after parse-time resolveMergeKeys.
+func TestResolveMergeKeys_Semantics(t *testing.T) {
 	cases := []struct {
 		name string
 		yaml string
+		want *OrderedMap
 	}{
 		{
 			name: "simple_merge",
@@ -30,6 +27,13 @@ host:
   <<: *b
   c: 3
 `,
+			want: &OrderedMap{
+				Keys: []string{"base", "host"},
+				Values: map[string]any{
+					"base": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 2}},
+					"host": &OrderedMap{Keys: []string{"a", "b", "c"}, Values: map[string]any{"a": 1, "b": 2, "c": 3}},
+				},
+			},
 		},
 		{
 			name: "explicit_key_before_merge_wins",
@@ -41,6 +45,13 @@ host:
   a: 99
   <<: *b
 `,
+			want: &OrderedMap{
+				Keys: []string{"base", "host"},
+				Values: map[string]any{
+					"base": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 2}},
+					"host": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 99, "b": 2}},
+				},
+			},
 		},
 		{
 			name: "explicit_key_after_merge_appears_duplicate",
@@ -52,6 +63,13 @@ host:
   <<: *b
   b: 99
 `,
+			want: &OrderedMap{
+				Keys: []string{"base", "host"},
+				Values: map[string]any{
+					"base": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 2}},
+					"host": &OrderedMap{Keys: []string{"a", "b", "b"}, Values: map[string]any{"a": 1, "b": 99}},
+				},
+			},
 		},
 		{
 			name: "nested_merge_in_source",
@@ -65,6 +83,14 @@ host:
   <<: *outer
   z: 3
 `,
+			want: &OrderedMap{
+				Keys: []string{"inner", "outer", "host"},
+				Values: map[string]any{
+					"inner": &OrderedMap{Keys: []string{"x"}, Values: map[string]any{"x": 1}},
+					"outer": &OrderedMap{Keys: []string{"x", "y"}, Values: map[string]any{"x": 1, "y": 2}},
+					"host":  &OrderedMap{Keys: []string{"x", "y", "z"}, Values: map[string]any{"x": 1, "y": 2, "z": 3}},
+				},
+			},
 		},
 		{
 			name: "merge_in_sequence_item",
@@ -78,11 +104,19 @@ items:
     name: b
     retries: 9
 `,
+			want: &OrderedMap{
+				Keys: []string{"defaults", "items"},
+				Values: map[string]any{
+					"defaults": &OrderedMap{Keys: []string{"retries"}, Values: map[string]any{"retries": 3}},
+					"items": []any{
+						&OrderedMap{Keys: []string{"retries", "name"}, Values: map[string]any{"retries": 3, "name": "a"}},
+						&OrderedMap{Keys: []string{"retries", "name", "retries"}, Values: map[string]any{"retries": 9, "name": "b"}},
+					},
+				},
+			},
 		},
 		{
-			name: "missing_anchor_silently_dropped",
-			// yaml.v3 errors on unresolved aliases at Decode, so this case
-			// instead exercises a non-MappingNode merge source.
+			name: "non_mapping_source_silently_dropped",
 			yaml: `
 seq: &s
   - 1
@@ -91,6 +125,13 @@ host:
   <<: *s
   a: 1
 `,
+			want: &OrderedMap{
+				Keys: []string{"seq", "host"},
+				Values: map[string]any{
+					"seq":  []any{1, 2},
+					"host": &OrderedMap{Keys: []string{"a"}, Values: map[string]any{"a": 1}},
+				},
+			},
 		},
 		{
 			name: "no_merge_keys_at_all",
@@ -102,19 +143,24 @@ list:
   - x
   - y
 `,
+			want: &OrderedMap{
+				Keys: []string{"plain", "list"},
+				Values: map[string]any{
+					"plain": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 2}},
+					"list":  []any{"x", "y"},
+				},
+			},
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			legacy := decodeOne(t, tc.yaml)
 			resolved := decodeOne(t, tc.yaml)
 			resolveMergeKeys(resolved)
 
-			gotLegacy := nodeToInterface(legacy)
-			gotResolved := nodeToInterface(resolved)
-			if !reflect.DeepEqual(gotLegacy, gotResolved) {
-				t.Errorf("nodeToInterface mismatch after resolveMergeKeys\n--- legacy ---\n%#v\n--- resolved ---\n%#v", gotLegacy, gotResolved)
+			got := nodeToInterface(resolved)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("nodeToInterface mismatch after resolveMergeKeys\n--- got ---\n%#v\n--- want ---\n%#v", got, tc.want)
 			}
 		})
 	}

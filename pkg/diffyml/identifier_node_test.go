@@ -9,12 +9,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestGetIdentifierNode_EquivalenceCorpus is the Stage 3 contract test: for
-// every MappingNode reachable from every fixture's parsed (post-merge-resolve)
-// tree, getIdentifierNode must yield exactly the same Go value as
-// getIdentifier(nodeToInterface(node), opts). Two opts profiles are exercised:
-// nil (defaults) and a non-default AdditionalIdentifiers slice to cover the
-// extra-fields lookup branch.
+// TestGetIdentifierNode_EquivalenceCorpus pins the contract that for every
+// MappingNode reachable from every fixture's parsed (post-merge-resolve) tree,
+// getIdentifierNode yields the same Go value as identifierFromMap on
+// the materialized *OrderedMap. Two opts profiles are exercised: nil (defaults)
+// and a non-default AdditionalIdentifiers slice to cover the extra-fields lookup branch.
 func TestGetIdentifierNode_EquivalenceCorpus(t *testing.T) {
 	files := collectFixtureYAMLs(t)
 	if len(files) == 0 {
@@ -40,8 +39,12 @@ func TestGetIdentifierNode_EquivalenceCorpus(t *testing.T) {
 		for _, root := range nodes {
 			walkMappingNodes(root, func(m *yaml.Node) {
 				for _, opts := range optsProfiles {
+					var additional []string
+					if opts != nil {
+						additional = opts.AdditionalIdentifiers
+					}
 					got := getIdentifierNode(m, opts)
-					want := getIdentifier(nodeToInterface(m), opts)
+					want := identifierFromMap(nodeToInterface(m).(*OrderedMap), additional)
 					if !reflect.DeepEqual(got, want) {
 						t.Errorf("%s: getIdentifierNode mismatch with opts=%v\n  got:  %#v\n  want: %#v", f, opts, got, want)
 					}
@@ -52,8 +55,9 @@ func TestGetIdentifierNode_EquivalenceCorpus(t *testing.T) {
 }
 
 // TestCanMatchByIdentifierNodes_EquivalenceCorpus pins the same equivalence
-// for the list-level "can match by identifier" decision. Every SequenceNode
-// in the corpus is checked under the same two opts profiles.
+// for the list-level "can match by identifier" decision against the public
+// CanMatchByIdentifierWithAdditional API. Every SequenceNode in the corpus is
+// checked under the same two opts profiles.
 func TestCanMatchByIdentifierNodes_EquivalenceCorpus(t *testing.T) {
 	files := collectFixtureYAMLs(t)
 	optsProfiles := []*Options{
@@ -73,6 +77,10 @@ func TestCanMatchByIdentifierNodes_EquivalenceCorpus(t *testing.T) {
 		for _, root := range nodes {
 			walkSequenceNodes(root, func(s *yaml.Node) {
 				for _, opts := range optsProfiles {
+					var additional []string
+					if opts != nil {
+						additional = opts.AdditionalIdentifiers
+					}
 					got := canMatchByIdentifierNodes(s.Content, opts)
 					materialized, ok := nodeToInterface(s).([]any)
 					if !ok {
@@ -80,7 +88,7 @@ func TestCanMatchByIdentifierNodes_EquivalenceCorpus(t *testing.T) {
 						// nodes; defensive check, not a real branch.
 						continue
 					}
-					want := canMatchByIdentifier(materialized, opts)
+					want := CanMatchByIdentifierWithAdditional(materialized, additional)
 					if got != want {
 						t.Errorf("%s: canMatchByIdentifierNodes mismatch with opts=%v\n  got:  %v\n  want: %v\n  list: %#v", f, opts, got, want, materialized)
 					}

@@ -24,7 +24,7 @@ func mappingValuePathAliases(bases []DiffPath, key string) []DiffPath {
 func sequenceValuePathAliases(bases []DiffPath, item any, index int, additionalIdentifiers []string) []DiffPath {
 	indexSegment := strconv.Itoa(index)
 	segments := []string{indexSegment}
-	if id := valueIdentifier(item, additionalIdentifiers); isComparableIdentifier(id) {
+	if id := identifierFromMap(item, additionalIdentifiers); isComparableIdentifier(id) {
 		if identifierSegment := sprintIdentifier(id); identifierSegment != indexSegment {
 			segments = append(segments, identifierSegment)
 		}
@@ -37,17 +37,6 @@ func sequenceValuePathAliases(bases []DiffPath, item any, index int, additionalI
 		}
 	}
 	return paths
-}
-
-func valueIdentifier(value any, additionalIdentifiers []string) any {
-	switch val := value.(type) {
-	case *OrderedMap:
-		return getIdentifierFromOrderedMap(val, additionalIdentifiers)
-	case map[string]any:
-		return IdentifierWithAdditional(val, additionalIdentifiers)
-	default:
-		return nil
-	}
 }
 
 func appendAliasStrings(paths []string, aliases []DiffPath) []string {

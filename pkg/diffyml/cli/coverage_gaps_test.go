@@ -429,7 +429,7 @@ func TestProcessDirPair_LoadError(t *testing.T) {
 		FromPath: "/nonexistent/from.yaml",
 		ToPath:   "/nonexistent/to.yaml",
 	}
-	_, err := processDirPair(pair, nil, &diffyml.Options{}, diffyml.MaskOptions{}, &diffyml.FilterOptions{})
+	_, err := processDirPair(pair, nil, &diffyml.Options{}, diffyml.MaskOptions{}, &diffyml.FilterOptions{}, nil)
 	if err == nil {
 		t.Fatal("expected error for non-existent file in processDirPair")
 	}
@@ -444,18 +444,18 @@ func TestProcessDirPair_CompareError(t *testing.T) {
 		Name: "bad.yaml",
 		Type: diffyml.FilePairBothExist,
 	}
-	_, err := processDirPair(pair, filePairs, &diffyml.Options{}, diffyml.MaskOptions{}, &diffyml.FilterOptions{})
+	_, err := processDirPair(pair, filePairs, &diffyml.Options{}, diffyml.MaskOptions{}, &diffyml.FilterOptions{}, nil)
 	if err == nil {
 		t.Fatal("expected error for invalid YAML in processDirPair")
 	}
 }
 
-// --- directory.go: setupDirFormatting invalid format ---
+// --- cli.go: setupFormatting invalid format ---
 
-func TestSetupDirFormatting_InvalidFormat(t *testing.T) {
+func TestSetupFormatting_InvalidFormat(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.Output = "nonexistent_formatter"
-	_, _, err := setupDirFormatting(cfg)
+	_, _, err := setupFormatting(cfg)
 	if err == nil {
 		t.Fatal("expected error for invalid formatter name")
 	}
@@ -567,5 +567,76 @@ func TestDiffTypeLabel_Unknown(t *testing.T) {
 	label := diffTypeLabel(diffyml.DiffType(99))
 	if label != "UNKNOWN" {
 		t.Errorf("expected UNKNOWN for unknown DiffType, got %q", label)
+	}
+}
+
+// --- cli.go & directory.go: compareMaskFilter mask error + neat-explain ---
+
+func TestCompareMaskFilter_MaskError(t *testing.T) {
+	_, err := compareMaskFilter(
+		[]byte("key: old\n"),
+		[]byte("key: new\n"),
+		&diffyml.Options{},
+		diffyml.MaskOptions{MaskPathRegexp: []string{"[invalid"}},
+		&diffyml.FilterOptions{},
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "mask error") {
+		t.Fatalf("expected mask error, got %v", err)
+	}
+}
+
+func TestRun_NeatExplain(t *testing.T) {
+	cfg := NewCLIConfig()
+	cfg.Color = "never"
+	cfg.Neat = true
+	cfg.NeatExplain = true
+
+	var stdout, stderr strings.Builder
+	rc := &RunConfig{
+		Stdout:      &stdout,
+		Stderr:      &stderr,
+		FromContent: []byte("metadata:\n  uid: aaa\nspec:\n  replicas: 1\n"),
+		ToContent:   []byte("metadata:\n  uid: bbb\nspec:\n  replicas: 2\n"),
+	}
+
+	result := Run(cfg, rc)
+	if result.Code != ExitCodeSuccess {
+		t.Fatalf("expected exit 0, got %d (%v)", result.Code, result.Err)
+	}
+	if !strings.Contains(stderr.String(), "neat: filtered 1 diffs across 1 patterns") {
+		t.Errorf("expected neat-explain output on stderr, got: %q", stderr.String())
+	}
+}
+
+func TestRunDirectory_NeatExplain(t *testing.T) {
+	cfg := NewCLIConfig()
+	cfg.Output = "compact"
+	cfg.Color = "never"
+	cfg.Neat = true
+	cfg.NeatExplain = true
+
+	var stdout, stderr strings.Builder
+	rc := &RunConfig{
+		Stdout: &stdout,
+		Stderr: &stderr,
+		FilePairs: map[string][2][]byte{
+			"a.yaml": {
+				[]byte("metadata:\n  uid: a1\nspec:\n  replicas: 1\n"),
+				[]byte("metadata:\n  uid: a2\nspec:\n  replicas: 2\n"),
+			},
+			"b.yaml": {
+				[]byte("metadata:\n  uid: b1\nspec:\n  replicas: 1\n"),
+				[]byte("metadata:\n  uid: b2\nspec:\n  replicas: 1\n"),
+			},
+		},
+	}
+
+	result := runDirectory(cfg, rc, "", "")
+	if result.Code != ExitCodeSuccess {
+		t.Fatalf("expected exit 0, got %d (%v)", result.Code, result.Err)
+	}
+	if !strings.Contains(stderr.String(), "neat: filtered 2 diffs across 1 patterns") {
+		t.Errorf("expected aggregated neat-explain output on stderr, got: %q", stderr.String())
 	}
 }

@@ -4,23 +4,29 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
+
+// Test helpers supplying default alias budgets for white-box rename tests.
+func testSerializeDoc(node *yaml.Node) []byte {
+	return serializeDocument(node, newAliasBudget([]*yaml.Node{node}))
+}
+
+func testBuildRenamePairs(from, to []*yaml.Node, k8sFrom, k8sTo []int) []renamePair {
+	return buildRenamePairs(from, to, k8sFrom, k8sTo, newAliasBudget(from, to))
+}
+
+func testDetectRenames(from, to []*yaml.Node, unmatchedFrom, unmatchedTo []int, opts *Options) (map[int]int, []int, []int) {
+	return detectRenames(from, to, unmatchedFrom, unmatchedTo, opts, newAliasBudget(from, to))
+}
 
 // Task 1.1: Document serialization tests
 
-func TestSerializeDocument_OrderedMap(t *testing.T) {
-	meta := NewOrderedMap()
-	meta.Keys = append(meta.Keys, "name", "namespace")
-	meta.Values["name"] = "my-config"
-	meta.Values["namespace"] = "default"
+func TestSerializeDocument_MappingNode(t *testing.T) {
+	doc := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: my-config\n  namespace: default\n")
 
-	doc := NewOrderedMap()
-	doc.Keys = append(doc.Keys, "apiVersion", "kind", "metadata")
-	doc.Values["apiVersion"] = "v1"
-	doc.Values["kind"] = "ConfigMap"
-	doc.Values["metadata"] = meta
-
-	data := serializeDocument(doc)
+	data := testSerializeDoc(doc)
 
 	result := string(data)
 
@@ -43,15 +49,9 @@ func TestSerializeDocument_OrderedMap(t *testing.T) {
 }
 
 func TestSerializeDocument_Scalars(t *testing.T) {
-	doc := NewOrderedMap()
-	doc.Keys = append(doc.Keys, "str", "num", "float", "flag", "empty")
-	doc.Values["str"] = "hello"
-	doc.Values["num"] = 42
-	doc.Values["float"] = 3.14
-	doc.Values["flag"] = true
-	doc.Values["empty"] = nil
+	doc := nodeFromYAML(t, "str: hello\nnum: 42\nfloat: 3.14\nflag: true\nempty: null\n")
 
-	data := serializeDocument(doc)
+	data := testSerializeDoc(doc)
 
 	result := string(data)
 	if !strings.Contains(result, "hello") {
@@ -69,23 +69,38 @@ func TestSerializeDocument_Scalars(t *testing.T) {
 }
 
 func TestSerializeDocument_NestedSequence(t *testing.T) {
-	item1 := NewOrderedMap()
-	item1.Keys = append(item1.Keys, "name")
-	item1.Values["name"] = "item-a"
+	doc := nodeFromYAML(t, "items:\n  - name: item-a\n  - name: item-b\n")
 
-	item2 := NewOrderedMap()
-	item2.Keys = append(item2.Keys, "name")
-	item2.Values["name"] = "item-b"
-
-	doc := NewOrderedMap()
-	doc.Keys = append(doc.Keys, "items")
-	doc.Values["items"] = []any{item1, item2}
-
-	data := serializeDocument(doc)
+	data := testSerializeDoc(doc)
 
 	result := string(data)
 	if !strings.Contains(result, "item-a") || !strings.Contains(result, "item-b") {
 		t.Errorf("expected both items in output, got:\n%s", result)
+	}
+}
+
+func TestSerializeDocument_NilAndEmptyDocument(t *testing.T) {
+	if got := testSerializeDoc(nil); got != nil {
+		t.Errorf("expected nil for nil node, got %q", got)
+	}
+	if got := testSerializeDoc(&yaml.Node{Kind: yaml.DocumentNode}); got != nil {
+		t.Errorf("expected nil for empty DocumentNode, got %q", got)
+	}
+}
+
+func TestSerializeDocument_AliasedAndCyclic(t *testing.T) {
+	// Non-cyclic alias expands so it matches inline YAML.
+	aliased := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-a\ndefs: &d\n  k1: v1\n  k2: v2\ndata: *d\n")
+	data := testSerializeDoc(aliased)
+	if !strings.Contains(string(data), "k1: v1") || !strings.Contains(string(data), "k2: v2") {
+		t.Errorf("expected aliased data to be expanded, got:\n%s", data)
+	}
+
+	// Cyclic anchor must terminate safely without hanging or panicking.
+	cyclic := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-cyclic\ndata: &self\n  k1: v1\n  loop: *self\n")
+	cyclicData := testSerializeDoc(cyclic)
+	if !strings.Contains(string(cyclicData), "cm-cyclic") || !strings.Contains(string(cyclicData), "k1: v1") {
+		t.Errorf("expected cyclic K8s doc to serialize safely, got:\n%s", cyclicData)
 	}
 }
 
@@ -142,42 +157,52 @@ func TestSimilarityIndex_EmptyDocs(t *testing.T) {
 
 // Task 1.3: Rename detection orchestrator tests
 
-func mkMinK8sDoc(name string) *OrderedMap {
-	meta := NewOrderedMap()
-	meta.Keys = append(meta.Keys, "name")
-	meta.Values["name"] = name
-
-	doc := NewOrderedMap()
-	doc.Keys = append(doc.Keys, "apiVersion", "kind", "metadata")
-	doc.Values["apiVersion"] = "v1"
-	doc.Values["kind"] = "ConfigMap"
-	doc.Values["metadata"] = meta
-	return doc
+func mkScalarNode(val string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: val}
 }
 
-func mkK8sConfigMap(name string, dataKeys []string) *OrderedMap {
-	doc := mkMinK8sDoc(name)
+func mkMappingNode(kv ...[2]string) *yaml.Node {
+	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, p := range kv {
+		m.Content = append(m.Content, mkScalarNode(p[0]), mkScalarNode(p[1]))
+	}
+	return m
+}
 
-	dataMap := NewOrderedMap()
+func mkMinK8sDocNode(name string) *yaml.Node {
+	meta := mkMappingNode([2]string{"name", name})
+	return &yaml.Node{
+		Kind: yaml.MappingNode,
+		Tag:  "!!map",
+		Content: []*yaml.Node{
+			mkScalarNode("apiVersion"), mkScalarNode("v1"),
+			mkScalarNode("kind"), mkScalarNode("ConfigMap"),
+			mkScalarNode("metadata"), meta,
+		},
+	}
+}
+
+func mkK8sConfigMapNode(name string, dataKeys []string) *yaml.Node {
+	doc := mkMinK8sDocNode(name)
+
+	dataMap := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for _, k := range dataKeys {
-		dataMap.Keys = append(dataMap.Keys, k)
-		dataMap.Values[k] = "value"
+		dataMap.Content = append(dataMap.Content, mkScalarNode(k), mkScalarNode("value"))
 	}
 
-	doc.Keys = append(doc.Keys, "data")
-	doc.Values["data"] = dataMap
+	doc.Content = append(doc.Content, mkScalarNode("data"), dataMap)
 	return doc
 }
 
 func TestDetectRenames_BasicMatch(t *testing.T) {
-	fromDoc := mkK8sConfigMap("app-config-abc123", []string{"key1"})
-	toDoc := mkK8sConfigMap("app-config-def456", []string{"key1"})
+	fromDoc := mkK8sConfigMapNode("app-config-abc123", []string{"key1"})
+	toDoc := mkK8sConfigMapNode("app-config-def456", []string{"key1"})
 
-	from := []any{fromDoc}
-	to := []any{toDoc}
+	from := []*yaml.Node{fromDoc}
+	to := []*yaml.Node{toDoc}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 1 {
 		t.Fatalf("expected 1 match, got %d", len(matched))
@@ -199,17 +224,17 @@ func TestDetectRenames_GreedyMatching(t *testing.T) {
 	// to[0] has data keys a,b,d → most similar to from[1] (87%) and from[0] (75%)
 	// to[1] has data keys x,y,z → dissimilar to both (below threshold)
 	// Greedy: from[1]→to[0] wins (87% > 75%), from[0] stays unmatched
-	from := []any{
-		mkK8sConfigMap("from-0", []string{"a", "b", "c"}),
-		mkK8sConfigMap("from-1", []string{"a", "b", "d"}),
+	from := []*yaml.Node{
+		mkK8sConfigMapNode("from-0", []string{"a", "b", "c"}),
+		mkK8sConfigMapNode("from-1", []string{"a", "b", "d"}),
 	}
-	to := []any{
-		mkK8sConfigMap("to-0", []string{"a", "b", "d"}),
-		mkK8sConfigMap("to-1", []string{"x", "y", "z"}),
+	to := []*yaml.Node{
+		mkK8sConfigMapNode("to-0", []string{"a", "b", "d"}),
+		mkK8sConfigMapNode("to-1", []string{"x", "y", "z"}),
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
 
 	// from[1]→to[0] should be the greedy winner
 	if toIdx, ok := matched[1]; !ok || toIdx != 0 {
@@ -229,15 +254,15 @@ func TestDetectRenames_GreedyMatching(t *testing.T) {
 
 func TestDetectRenames_BelowThreshold(t *testing.T) {
 	// Documents with mostly different content should not match
-	from := []any{mkK8sConfigMap("from-config", []string{
+	from := []*yaml.Node{mkK8sConfigMapNode("from-config", []string{
 		"key1", "key2", "key3", "key4", "key5", "key6", "key7", "key8",
 	})}
-	to := []any{mkK8sConfigMap("to-config", []string{
+	to := []*yaml.Node{mkK8sConfigMapNode("to-config", []string{
 		"x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
 	})}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches for dissimilar docs, got %d", len(matched))
@@ -252,19 +277,19 @@ func TestDetectRenames_BelowThreshold(t *testing.T) {
 
 func TestDetectRenames_ExceedsLimit(t *testing.T) {
 	// 51 documents exceeds rename limit of 50
-	from := make([]any, 51)
-	to := make([]any, 51)
+	from := make([]*yaml.Node, 51)
+	to := make([]*yaml.Node, 51)
 	unmatchedFrom := make([]int, 51)
 	unmatchedTo := make([]int, 51)
 	for i := 0; i < 51; i++ {
-		from[i] = mkMinK8sDoc(fmt.Sprintf("from-%d", i))
-		to[i] = mkMinK8sDoc(fmt.Sprintf("to-%d", i))
+		from[i] = mkMinK8sDocNode(fmt.Sprintf("from-%d", i))
+		to[i] = mkMinK8sDocNode(fmt.Sprintf("to-%d", i))
 		unmatchedFrom[i] = i
 		unmatchedTo[i] = i
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
 
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches when exceeding limit, got %d", len(matched))
@@ -278,11 +303,11 @@ func TestDetectRenames_ExceedsLimit(t *testing.T) {
 }
 
 func TestDetectRenames_Disabled(t *testing.T) {
-	from := []any{mkK8sConfigMap("a", nil)}
-	to := []any{mkK8sConfigMap("b", nil)}
+	from := []*yaml.Node{mkK8sConfigMapNode("a", nil)}
+	to := []*yaml.Node{mkK8sConfigMapNode("b", nil)}
 
 	opts := &Options{DetectRenames: false}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches when disabled, got %d", len(matched))
@@ -296,12 +321,12 @@ func TestDetectRenames_Disabled(t *testing.T) {
 }
 
 func TestDetectRenames_EmptyUnmatched(t *testing.T) {
-	from := []any{mkK8sConfigMap("a", nil)}
-	to := []any{mkK8sConfigMap("b", nil)}
+	from := []*yaml.Node{mkK8sConfigMapNode("a", nil)}
+	to := []*yaml.Node{mkK8sConfigMapNode("b", nil)}
 	opts := &Options{DetectRenames: true}
 
 	// Empty from side
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{}, []int{0}, opts)
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches with empty from, got %d", len(matched))
 	}
@@ -313,7 +338,7 @@ func TestDetectRenames_EmptyUnmatched(t *testing.T) {
 	}
 
 	// Empty to side
-	matched, remainFrom, remainTo = detectRenames(from, to, []int{0}, []int{}, opts)
+	matched, remainFrom, remainTo = testDetectRenames(from, to, []int{0}, []int{}, opts)
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches with empty to, got %d", len(matched))
 	}
@@ -326,18 +351,15 @@ func TestDetectRenames_EmptyUnmatched(t *testing.T) {
 }
 
 func TestDetectRenames_NonK8sFiltered(t *testing.T) {
-	k8sDoc := mkK8sConfigMap("my-config", []string{"key1"})
-
-	nonK8sDoc := NewOrderedMap()
-	nonK8sDoc.Keys = append(nonK8sDoc.Keys, "someKey")
-	nonK8sDoc.Values["someKey"] = "someValue"
+	k8sDoc := mkK8sConfigMapNode("my-config", []string{"key1"})
+	nonK8sDoc := mkMappingNode([2]string{"someKey", "someValue"})
 
 	// Index 0 = non-K8s, Index 1 = K8s
-	from := []any{nonK8sDoc, k8sDoc}
-	to := []any{nonK8sDoc, k8sDoc}
+	from := []*yaml.Node{nonK8sDoc, k8sDoc}
+	to := []*yaml.Node{nonK8sDoc, k8sDoc}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
 
 	// K8s docs (index 1) should match each other
 	if len(matched) != 1 {
@@ -369,12 +391,15 @@ func TestDetectRenames_NonK8sFiltered(t *testing.T) {
 	}
 }
 
-func TestSerializeDocument_MapStringInterface(t *testing.T) {
+func TestValueToYAMLNode_MapStringInterface(t *testing.T) {
 	doc := map[string]any{
 		"beta":  "two",
 		"alpha": "one",
 	}
-	data := serializeDocument(doc)
+	data, err := yaml.Marshal(valueToYAMLNode(doc))
+	if err != nil {
+		t.Fatalf("yaml.Marshal failed: %v", err)
+	}
 	result := string(data)
 	// Keys should be sorted alphabetically
 	alphaIdx := strings.Index(result, "alpha")
@@ -384,10 +409,13 @@ func TestSerializeDocument_MapStringInterface(t *testing.T) {
 	}
 }
 
-func TestSerializeDocument_UnknownType(t *testing.T) {
+func TestValueToYAMLNode_UnknownType(t *testing.T) {
 	// Pass a type not in the switch (e.g., struct) — should fall through to Encode
 	type custom struct{ X int }
-	data := serializeDocument(custom{X: 42})
+	data, err := yaml.Marshal(valueToYAMLNode(custom{X: 42}))
+	if err != nil {
+		t.Fatalf("yaml.Marshal failed: %v", err)
+	}
 	result := string(data)
 	if !strings.Contains(result, "42") {
 		t.Errorf("expected encoded output containing 42, got: %s", result)
@@ -425,17 +453,17 @@ func TestSimilarityIndex_DuplicateLines(t *testing.T) {
 
 func TestDetectRenames_SizeRatioRejection(t *testing.T) {
 	// Create two K8s docs with very different sizes so size ratio < 60%
-	smallDoc := mkK8sConfigMap("small", []string{"a"})
-	largeDoc := mkK8sConfigMap("large", []string{
+	smallDoc := mkK8sConfigMapNode("small", []string{"a"})
+	largeDoc := mkK8sConfigMapNode("large", []string{
 		"a", "b", "c", "d", "e", "f", "g", "h", "i", "j",
 		"k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
 	})
 
-	from := []any{smallDoc}
-	to := []any{largeDoc}
+	from := []*yaml.Node{smallDoc}
+	to := []*yaml.Node{largeDoc}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches due to size ratio rejection, got %d", len(matched))
@@ -450,17 +478,17 @@ func TestDetectRenames_SizeRatioRejection(t *testing.T) {
 
 func TestDetectRenames_SortTiebreaker(t *testing.T) {
 	// All pairs have the same high score, so tiebreaker (ascending fromIdx, toIdx) decides.
-	from := []any{
-		mkK8sConfigMap("from-0", []string{"shared1", "shared2", "shared3"}),
-		mkK8sConfigMap("from-1", []string{"shared1", "shared2", "shared3"}),
+	from := []*yaml.Node{
+		mkK8sConfigMapNode("from-0", []string{"shared1", "shared2", "shared3"}),
+		mkK8sConfigMapNode("from-1", []string{"shared1", "shared2", "shared3"}),
 	}
-	to := []any{
-		mkK8sConfigMap("to-0", []string{"shared1", "shared2", "shared3"}),
-		mkK8sConfigMap("to-1", []string{"shared1", "shared2", "shared3"}),
+	to := []*yaml.Node{
+		mkK8sConfigMapNode("to-0", []string{"shared1", "shared2", "shared3"}),
+		mkK8sConfigMapNode("to-1", []string{"shared1", "shared2", "shared3"}),
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, _, _ := detectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
+	matched, _, _ := testDetectRenames(from, to, []int{0, 1}, []int{0, 1}, opts)
 
 	// With tiebreaker: from[0]→to[0] is assigned first, then from[1]→to[1]
 	if len(matched) != 2 {
@@ -489,19 +517,19 @@ func TestNewSimilarityIndex_NoTrailingNewline(t *testing.T) {
 
 func TestDetectRenames_ExactlyAtLimit(t *testing.T) {
 	// Exactly 50 documents should be allowed (limit is >50, not >=50)
-	from := make([]any, 50)
-	to := make([]any, 50)
+	from := make([]*yaml.Node, 50)
+	to := make([]*yaml.Node, 50)
 	unmatchedFrom := make([]int, 50)
 	unmatchedTo := make([]int, 50)
 	for i := 0; i < 50; i++ {
-		from[i] = mkMinK8sDoc(fmt.Sprintf("config-%d", i))
-		to[i] = mkMinK8sDoc(fmt.Sprintf("config-%d", i))
+		from[i] = mkMinK8sDocNode(fmt.Sprintf("config-%d", i))
+		to[i] = mkMinK8sDocNode(fmt.Sprintf("config-%d", i))
 		unmatchedFrom[i] = i
 		unmatchedTo[i] = i
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, _, _ := detectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
+	matched, _, _ := testDetectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
 
 	// With 50 identical docs, all should be matched
 	if len(matched) != 50 {
@@ -511,11 +539,11 @@ func TestDetectRenames_ExactlyAtLimit(t *testing.T) {
 
 func TestDetectRenames_AsymmetricLimitFromSmall(t *testing.T) {
 	// k8sFrom=1, k8sTo=51 — max is 51, exceeds limit
-	from := make([]any, 1)
-	to := make([]any, 51)
-	from[0] = mkMinK8sDoc("from-0")
+	from := make([]*yaml.Node, 1)
+	to := make([]*yaml.Node, 51)
+	from[0] = mkMinK8sDocNode("from-0")
 	for i := 0; i < 51; i++ {
-		to[i] = mkMinK8sDoc(fmt.Sprintf("to-%d", i))
+		to[i] = mkMinK8sDocNode(fmt.Sprintf("to-%d", i))
 	}
 
 	unmatchedTo := make([]int, 51)
@@ -524,7 +552,7 @@ func TestDetectRenames_AsymmetricLimitFromSmall(t *testing.T) {
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, unmatchedTo, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, unmatchedTo, opts)
 
 	// Should be skipped because max(1, 51) > 50
 	if len(matched) != 0 {
@@ -539,12 +567,6 @@ func TestDetectRenames_AsymmetricLimitFromSmall(t *testing.T) {
 }
 
 func TestDetectRenames_ScoreExactlyAtThreshold(t *testing.T) {
-	// Craft docs so similarity score is exactly 60%.
-	// We need matching*100/maxLines = 60, i.e., 3 out of 5 lines match.
-	// Serialized K8s ConfigMap has lines: apiVersion, kind, metadata, name, data entries.
-	// A doc with 2 data entries has ~7 non-empty lines. We need exactly 5.
-	// Use a non-K8s-aware approach: build docs where exactly 3/5 lines match.
-
 	// Build two K8s docs with controlled content. Each has:
 	// apiVersion: v1          (match)
 	// kind: ConfigMap         (match)
@@ -552,26 +574,25 @@ func TestDetectRenames_ScoreExactlyAtThreshold(t *testing.T) {
 	//   name: xxx             (differ)
 	//   namespace: yyy        (differ)
 	// That's 5 non-empty lines, 3 matching → score = 60%
-	mkDoc := func(name, ns string) *OrderedMap {
-		meta := NewOrderedMap()
-		meta.Keys = append(meta.Keys, "name", "namespace")
-		meta.Values["name"] = name
-		meta.Values["namespace"] = ns
-
-		doc := NewOrderedMap()
-		doc.Keys = append(doc.Keys, "apiVersion", "kind", "metadata")
-		doc.Values["apiVersion"] = "v1"
-		doc.Values["kind"] = "ConfigMap"
-		doc.Values["metadata"] = meta
-		return doc
+	mkDoc := func(name, ns string) *yaml.Node {
+		meta := mkMappingNode([2]string{"name", name}, [2]string{"namespace", ns})
+		return &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				mkScalarNode("apiVersion"), mkScalarNode("v1"),
+				mkScalarNode("kind"), mkScalarNode("ConfigMap"),
+				mkScalarNode("metadata"), meta,
+			},
+		}
 	}
 
-	from := []any{mkDoc("aaa-from", "ns-from")}
-	to := []any{mkDoc("bbb-to", "ns-to")}
+	from := []*yaml.Node{mkDoc("aaa-from", "ns-from")}
+	to := []*yaml.Node{mkDoc("bbb-to", "ns-to")}
 
 	// Verify the score is indeed 60
-	fromData := serializeDocument(from[0])
-	toData := serializeDocument(to[0])
+	fromData := testSerializeDoc(from[0])
+	toData := testSerializeDoc(to[0])
 	fromIdx := newSimilarityIndex(fromData)
 	toIdx := newSimilarityIndex(toData)
 	actualScore := fromIdx.score(toIdx)
@@ -581,7 +602,7 @@ func TestDetectRenames_ScoreExactlyAtThreshold(t *testing.T) {
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	// Score 60 == threshold → should match (>= 60, not > 60)
 	if len(matched) != 1 {
@@ -597,19 +618,18 @@ func TestDetectRenames_ScoreExactlyAtThreshold(t *testing.T) {
 
 func TestDetectRenames_SizeRatioSwapOrder(t *testing.T) {
 	// Ensure size ratio check works correctly when from is larger than to
-	// (exercises the minLen/maxLen swap at line 233)
-	largeDoc := mkK8sConfigMap("large", []string{
+	largeDoc := mkK8sConfigMapNode("large", []string{
 		"a", "b", "c", "d", "e", "f", "g", "h", "i", "j",
 		"k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
 	})
-	smallDoc := mkK8sConfigMap("small", []string{"a"})
+	smallDoc := mkK8sConfigMapNode("small", []string{"a"})
 
 	// from=large, to=small (opposite order from SizeRatioRejection test)
-	from := []any{largeDoc}
-	to := []any{smallDoc}
+	from := []*yaml.Node{largeDoc}
+	to := []*yaml.Node{smallDoc}
 
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 0 {
 		t.Errorf("expected 0 matches due to size ratio rejection (from larger), got %d", len(matched))
@@ -623,35 +643,24 @@ func TestDetectRenames_SizeRatioSwapOrder(t *testing.T) {
 }
 
 func TestDetectRenames_SizeRatioBypassGuard(t *testing.T) {
-	// Targets mutations that disable the size-ratio early rejection:
-	//   - NEGATION on `maxLen > 0` → `<= 0` (makes condition always false)
-	//   - ARITHMETIC on `minLen*100/maxLen` (produces wrong ratio)
-	//
-	// We construct a pair where byte-size ratio < 60% but line similarity >= 60%.
-	// The small doc shares most lines with the large doc, but the large doc
-	// has extra entries with very long values that inflate its byte count.
-	// Without the size-ratio guard, similarity scoring would match them.
-
-	smallDoc := mkK8sConfigMap("small-cfg", []string{"k1", "k2", "k3", "k4", "k5"})
+	// Targets mutations that disable the size-ratio early rejection.
+	smallDoc := mkK8sConfigMapNode("small-cfg", []string{"k1", "k2", "k3", "k4", "k5"})
 
 	// Large doc: same shared keys + extra entries with very long values
-	largeDoc := mkMinK8sDoc("large-cfg")
-	dataMap := NewOrderedMap()
+	largeDoc := mkMinK8sDocNode("large-cfg")
+	dataMap := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	for _, k := range []string{"k1", "k2", "k3", "k4", "k5"} {
-		dataMap.Keys = append(dataMap.Keys, k)
-		dataMap.Values[k] = "value"
+		dataMap.Content = append(dataMap.Content, mkScalarNode(k), mkScalarNode("value"))
 	}
 	for i := 0; i < 5; i++ {
 		key := fmt.Sprintf("long%d", i)
-		dataMap.Keys = append(dataMap.Keys, key)
-		dataMap.Values[key] = strings.Repeat("x", 300)
+		dataMap.Content = append(dataMap.Content, mkScalarNode(key), mkScalarNode(strings.Repeat("x", 300)))
 	}
-	largeDoc.Keys = append(largeDoc.Keys, "data")
-	largeDoc.Values["data"] = dataMap
+	largeDoc.Content = append(largeDoc.Content, mkScalarNode("data"), dataMap)
 
 	// Verify preconditions: size ratio < 60% but similarity >= 60%
-	fromData := serializeDocument(smallDoc)
-	toData := serializeDocument(largeDoc)
+	fromData := testSerializeDoc(smallDoc)
+	toData := testSerializeDoc(largeDoc)
 	fromIdx := newSimilarityIndex(fromData)
 	toIdx := newSimilarityIndex(toData)
 
@@ -667,10 +676,10 @@ func TestDetectRenames_SizeRatioBypassGuard(t *testing.T) {
 			similarity, renameScoreThreshold)
 	}
 
-	from := []any{smallDoc}
-	to := []any{largeDoc}
+	from := []*yaml.Node{smallDoc}
+	to := []*yaml.Node{largeDoc}
 	opts := &Options{DetectRenames: true}
-	matched, _, _ := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, _, _ := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	// Size-ratio check should reject this pair despite high similarity
 	if len(matched) != 0 {
@@ -680,31 +689,22 @@ func TestDetectRenames_SizeRatioBypassGuard(t *testing.T) {
 }
 
 func TestDetectRenames_SortTiebreaker_LargeInput(t *testing.T) {
-	// Targets BOUNDARY mutants on the sort comparator (lines 163-171):
-	//   - `score > score` → `>=` (non-irreflexive)
-	//   - `toIdx < toIdx` → `<=` (non-irreflexive)
-	// Non-irreflexive comparators can cause Go's pdqsort (used for n > 12)
-	// to produce incorrect sort results.
-	//
-	// We use 5×5 = 25 rename pairs (all same score) so that pdqsort is
-	// exercised instead of insertionSort, and verify deterministic assignment.
-
 	n := 5
-	from := make([]any, n)
-	to := make([]any, n)
+	from := make([]*yaml.Node, n)
+	to := make([]*yaml.Node, n)
 	unmatchedFrom := make([]int, n)
 	unmatchedTo := make([]int, n)
 
 	sharedKeys := []string{"shared1", "shared2", "shared3", "shared4", "shared5"}
 	for i := 0; i < n; i++ {
-		from[i] = mkK8sConfigMap(fmt.Sprintf("from-%d", i), sharedKeys)
-		to[i] = mkK8sConfigMap(fmt.Sprintf("to-%d", i), sharedKeys)
+		from[i] = mkK8sConfigMapNode(fmt.Sprintf("from-%d", i), sharedKeys)
+		to[i] = mkK8sConfigMapNode(fmt.Sprintf("to-%d", i), sharedKeys)
 		unmatchedFrom[i] = i
 		unmatchedTo[i] = i
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, _, _ := detectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
+	matched, _, _ := testDetectRenames(from, to, unmatchedFrom, unmatchedTo, opts)
 
 	if len(matched) != n {
 		t.Fatalf("expected %d matches, got %d", n, len(matched))
@@ -718,10 +718,6 @@ func TestDetectRenames_SortTiebreaker_LargeInput(t *testing.T) {
 }
 
 func TestNewSimilarityIndex_WhitespaceOnlyLinesSkipped(t *testing.T) {
-	// Each line consists solely of whitespace and MUST be skipped (numLines == 0).
-	// Covers the three byte comparisons in the hasContent check (' ', '\t', '\r')
-	// and the two && operators joining them: any mutation that lets a space, tab,
-	// or carriage-return count as content makes numLines > 0.
 	cases := map[string]string{
 		"spaces only":      "   ",
 		"tabs only":        "\t\t",
@@ -739,9 +735,6 @@ func TestNewSimilarityIndex_WhitespaceOnlyLinesSkipped(t *testing.T) {
 }
 
 func TestNewSimilarityIndex_BlankLineBeforeContent(t *testing.T) {
-	// A whitespace-only line is skipped via `continue`, NOT `break`: scanning must
-	// proceed to the content lines that follow it. If `continue` becomes `break`,
-	// the scan aborts at the blank line and the trailing content is never indexed.
 	idx := newSimilarityIndex([]byte("   \nfoo\nbar"))
 	if idx.numLines != 2 {
 		t.Errorf("expected 2 content lines after a leading blank line, got %d", idx.numLines)
@@ -749,22 +742,17 @@ func TestNewSimilarityIndex_BlankLineBeforeContent(t *testing.T) {
 }
 
 func TestDetectRenames_SizeRatioSkipThenMatch(t *testing.T) {
-	// In buildRenamePairs, a toIdx rejected by the size-ratio guard is skipped via
-	// `continue` so later candidates are still considered. to[0] is far too large
-	// to match from[0] (ratio < 60%) and is skipped; to[1] is identical and matches.
-	// If `continue` becomes `break`, the inner loop aborts at to[0] and to[1] is
-	// never reached, so no match is found.
-	from := []any{mkK8sConfigMap("cfg-a", []string{"k1"})}
-	to := []any{
-		mkK8sConfigMap("cfg-huge", []string{
+	from := []*yaml.Node{mkK8sConfigMapNode("cfg-a", []string{"k1"})}
+	to := []*yaml.Node{
+		mkK8sConfigMapNode("cfg-huge", []string{
 			"a", "b", "c", "d", "e", "f", "g", "h", "i", "j",
 			"k", "l", "m", "n", "o", "p", "q", "r", "s", "t",
 		}),
-		mkK8sConfigMap("cfg-a", []string{"k1"}),
+		mkK8sConfigMapNode("cfg-a", []string{"k1"}),
 	}
 
 	opts := &Options{DetectRenames: true}
-	matched, _, _ := detectRenames(from, to, []int{0}, []int{0, 1}, opts)
+	matched, _, _ := testDetectRenames(from, to, []int{0}, []int{0, 1}, opts)
 
 	if toIdx, ok := matched[0]; !ok || toIdx != 1 {
 		t.Errorf("expected from[0]→to[1] (to[0] skipped by size ratio), got matched[0]=%v ok=%v", toIdx, ok)
@@ -772,13 +760,11 @@ func TestDetectRenames_SizeRatioSkipThenMatch(t *testing.T) {
 }
 
 func TestDetectRenames_DisabledReturnsNonNilMap(t *testing.T) {
-	// The early-return paths return the map allocated at the top of detectRenames.
-	// If that allocation statement is removed, the function returns a nil map.
-	from := []any{mkK8sConfigMap("a", nil)}
-	to := []any{mkK8sConfigMap("b", nil)}
+	from := []*yaml.Node{mkK8sConfigMapNode("a", nil)}
+	to := []*yaml.Node{mkK8sConfigMapNode("b", nil)}
 
 	opts := &Options{DetectRenames: false}
-	matched, _, _ := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, _, _ := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if matched == nil {
 		t.Error("expected a non-nil (initialized) match map on the early-return path, got nil")
@@ -786,18 +772,11 @@ func TestDetectRenames_DisabledReturnsNonNilMap(t *testing.T) {
 }
 
 func TestDetectRenames_EmptyFromPreservesToOrder(t *testing.T) {
-	// With an empty unmatchedFrom, detectRenames must early-return immediately,
-	// handing back unmatchedTo unchanged. If the `len(unmatchedFrom) == 0` guard is
-	// disabled (removed, or its || turned into &&), the function instead proceeds
-	// into K8s filtering, which reorders the indices (non-K8s before K8s).
-	nonK8s := NewOrderedMap()
-	nonK8s.Keys = append(nonK8s.Keys, "someKey")
-	nonK8s.Values["someKey"] = "someValue"
-
-	to := []any{mkK8sConfigMap("k8s-cfg", []string{"k1"}), nonK8s} // index 0 = K8s, 1 = non-K8s
+	nonK8s := mkMappingNode([2]string{"someKey", "someValue"})
+	to := []*yaml.Node{mkK8sConfigMapNode("k8s-cfg", []string{"k1"}), nonK8s} // index 0 = K8s, 1 = non-K8s
 
 	opts := &Options{DetectRenames: true}
-	_, _, remainTo := detectRenames([]any{}, to, []int{}, []int{0, 1}, opts)
+	_, _, remainTo := testDetectRenames([]*yaml.Node{}, to, []int{}, []int{0, 1}, opts)
 
 	if len(remainTo) != 2 || remainTo[0] != 0 || remainTo[1] != 1 {
 		t.Errorf("expected remainingTo to preserve input order [0 1], got %v", remainTo)
@@ -805,17 +784,11 @@ func TestDetectRenames_EmptyFromPreservesToOrder(t *testing.T) {
 }
 
 func TestDetectRenames_EmptyToPreservesFromOrder(t *testing.T) {
-	// Symmetric to the empty-from case: an empty unmatchedTo must early-return with
-	// unmatchedFrom unchanged. If the `len(unmatchedTo) == 0` guard is disabled, the
-	// function proceeds into K8s filtering and reorders the from indices.
-	nonK8s := NewOrderedMap()
-	nonK8s.Keys = append(nonK8s.Keys, "someKey")
-	nonK8s.Values["someKey"] = "someValue"
-
-	from := []any{mkK8sConfigMap("k8s-cfg", []string{"k1"}), nonK8s} // index 0 = K8s, 1 = non-K8s
+	nonK8s := mkMappingNode([2]string{"someKey", "someValue"})
+	from := []*yaml.Node{mkK8sConfigMapNode("k8s-cfg", []string{"k1"}), nonK8s} // index 0 = K8s, 1 = non-K8s
 
 	opts := &Options{DetectRenames: true}
-	_, remainFrom, _ := detectRenames(from, []any{}, []int{0, 1}, []int{}, opts)
+	_, remainFrom, _ := testDetectRenames(from, []*yaml.Node{}, []int{0, 1}, []int{}, opts)
 
 	if len(remainFrom) != 2 || remainFrom[0] != 0 || remainFrom[1] != 1 {
 		t.Errorf("expected remainingFrom to preserve input order [0 1], got %v", remainFrom)
@@ -823,11 +796,6 @@ func TestDetectRenames_EmptyToPreservesFromOrder(t *testing.T) {
 }
 
 func TestNewSimilarityIndex_LeadingNewline(t *testing.T) {
-	// The scan loop starts at index 0, so a leading '\n' is recognized as an empty
-	// first line and skipped. If the loop instead starts at index 1, data[0]=='\n'
-	// is never detected and the first content line is hashed *with* the leading
-	// newline, changing its hash. A line "foo" preceded by a newline must hash
-	// identically to a bare "foo".
 	withLeading := newSimilarityIndex([]byte("\nfoo\n"))
 	plain := newSimilarityIndex([]byte("foo\n"))
 	if got := withLeading.score(plain); got != 100 {
@@ -835,40 +803,21 @@ func TestNewSimilarityIndex_LeadingNewline(t *testing.T) {
 	}
 }
 
-// mkOrderedDoc builds an OrderedMap from ordered key/value string pairs.
-func mkOrderedDoc(kv ...[2]string) *OrderedMap {
-	d := NewOrderedMap()
-	for _, p := range kv {
-		d.Keys = append(d.Keys, p[0])
-		d.Values[p[0]] = p[1]
-	}
-	return d
-}
-
 func TestBuildRenamePairs_ScoreJustBelowThreshold(t *testing.T) {
-	// Two equally-sized docs sharing 13 of 22 lines score exactly 59 — one point
-	// below the 60 threshold. The byte-size ratio is 100, so the size-ratio guard
-	// is neutral and only the `s >= renameScoreThreshold` check decides. At
-	// threshold 60, score 59 yields no pair; if the threshold is decremented to
-	// 59, a spurious pair appears.
-	a := mkOrderedDoc()
-	b := mkOrderedDoc()
+	a := mkMappingNode()
+	b := mkMappingNode()
 	for i := 0; i < 13; i++ { // shared lines
 		k := fmt.Sprintf("shared%02d", i)
-		a.Keys = append(a.Keys, k)
-		a.Values[k] = "v"
-		b.Keys = append(b.Keys, k)
-		b.Values[k] = "v"
+		a.Content = append(a.Content, mkScalarNode(k), mkScalarNode("v"))
+		b.Content = append(b.Content, mkScalarNode(k), mkScalarNode("v"))
 	}
 	for i := 0; i < 9; i++ { // unique lines per side
 		ka, kb := fmt.Sprintf("aonly%02d", i), fmt.Sprintf("bonly%02d", i)
-		a.Keys = append(a.Keys, ka)
-		a.Values[ka] = "v"
-		b.Keys = append(b.Keys, kb)
-		b.Values[kb] = "v"
+		a.Content = append(a.Content, mkScalarNode(ka), mkScalarNode("v"))
+		b.Content = append(b.Content, mkScalarNode(kb), mkScalarNode("v"))
 	}
 
-	aData, bData := serializeDocument(a), serializeDocument(b)
+	aData, bData := testSerializeDoc(a), testSerializeDoc(b)
 	score := newSimilarityIndex(aData).score(newSimilarityIndex(bData))
 	if score != renameScoreThreshold-1 {
 		t.Fatalf("precondition: score=%d, want %d (threshold-1)", score, renameScoreThreshold-1)
@@ -877,23 +826,18 @@ func TestBuildRenamePairs_ScoreJustBelowThreshold(t *testing.T) {
 		t.Fatalf("precondition: size ratio=%d must be >= threshold so the size guard stays neutral", ratio)
 	}
 
-	pairs := buildRenamePairs([]any{a}, []any{b}, []int{0}, []int{0})
+	pairs := testBuildRenamePairs([]*yaml.Node{a}, []*yaml.Node{b}, []int{0}, []int{0})
 	if len(pairs) != 0 {
 		t.Errorf("score %d is below threshold %d; expected no pair, got %d", score, renameScoreThreshold, len(pairs))
 	}
 }
 
 func TestBuildRenamePairs_SizeRatioMultiplierLower(t *testing.T) {
-	// Size-ratio guard: `minLen*100/maxLen < threshold`. Construct a pair whose
-	// byte ratio is exactly 60 (small=18B, large=30B). With the *100 multiplier
-	// the ratio is 60, so `60 < 60` is false and the pair is kept (similarity 75
-	// >= 60). If the multiplier drops to 99 the ratio becomes 59, `59 < 60` is
-	// true, and the pair is wrongly rejected.
-	small := mkOrderedDoc([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"})
-	large := mkOrderedDoc([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
+	small := mkMappingNode([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"})
+	large := mkMappingNode([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
 		[2]string{"p", strings.Repeat("x", 8)})
 
-	sData, lData := serializeDocument(small), serializeDocument(large)
+	sData, lData := testSerializeDoc(small), testSerializeDoc(large)
 	minLen, maxLen := min(len(sData), len(lData)), max(len(sData), len(lData))
 	if minLen*100/maxLen != renameScoreThreshold || minLen*99/maxLen != renameScoreThreshold-1 {
 		t.Fatalf("precondition: want ratio*100=%d and ratio*99=%d, got *100=%d *99=%d",
@@ -903,24 +847,19 @@ func TestBuildRenamePairs_SizeRatioMultiplierLower(t *testing.T) {
 		t.Fatalf("precondition: similarity %d must be >= threshold so a pair forms when the guard passes", sim)
 	}
 
-	pairs := buildRenamePairs([]any{small}, []any{large}, []int{0}, []int{0})
+	pairs := testBuildRenamePairs([]*yaml.Node{small}, []*yaml.Node{large}, []int{0}, []int{0})
 	if len(pairs) != 1 {
 		t.Errorf("byte ratio 60 passes the size guard (60 < 60 is false); expected 1 pair, got %d", len(pairs))
 	}
 }
 
 func TestBuildRenamePairs_SizeRatioMultiplierHigher(t *testing.T) {
-	// Size-ratio guard: `minLen*100/maxLen < threshold`. Construct a pair whose
-	// byte ratio is 59 (small=25B, large=42B). With the *100 multiplier the ratio
-	// is 59, `59 < 60` is true, and the pair is rejected. If the multiplier rises
-	// to 101 the ratio becomes 60, `60 < 60` is false, and a pair wrongly forms
-	// (similarity 80 >= 60).
-	small := mkOrderedDoc([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
-		[2]string{"f", "y"})
-	large := mkOrderedDoc([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
-		[2]string{"f", "y"}, [2]string{"p", strings.Repeat("x", 13)})
+	small := mkMappingNode([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
+		[2]string{"f", "yyy"})
+	large := mkMappingNode([2]string{"s0", "v"}, [2]string{"s1", "v"}, [2]string{"s2", "v"},
+		[2]string{"f", "yyy"}, [2]string{"p", strings.Repeat("x", 13)})
 
-	sData, lData := serializeDocument(small), serializeDocument(large)
+	sData, lData := testSerializeDoc(small), testSerializeDoc(large)
 	minLen, maxLen := min(len(sData), len(lData)), max(len(sData), len(lData))
 	if minLen*100/maxLen != renameScoreThreshold-1 || minLen*101/maxLen < renameScoreThreshold {
 		t.Fatalf("precondition: want ratio*100=%d and ratio*101>=%d, got *100=%d *101=%d",
@@ -930,55 +869,39 @@ func TestBuildRenamePairs_SizeRatioMultiplierHigher(t *testing.T) {
 		t.Fatalf("precondition: similarity %d must be >= threshold so a pair would form if the guard passed", sim)
 	}
 
-	pairs := buildRenamePairs([]any{small}, []any{large}, []int{0}, []int{0})
+	pairs := testBuildRenamePairs([]*yaml.Node{small}, []*yaml.Node{large}, []int{0}, []int{0})
 	if len(pairs) != 0 {
 		t.Errorf("byte ratio 59 fails the size guard (59 < 60 is true); expected no pair, got %d", len(pairs))
 	}
 }
 
 func TestDetectRenames_SizeRatioBoundaryExact(t *testing.T) {
-	// Targets CONDITIONALS_BOUNDARY mutant at rename.go:152
-	// which changes `minLen*100/maxLen < threshold` to `<= threshold`.
-	//
-	// We construct two K8s docs where the byte-size ratio is exactly 60%
-	// (the threshold). With `<`, ratio 60 < 60 is false → pair passes.
-	// With `<=`, ratio 60 <= 60 is true → pair is rejected (mutant behavior).
-	// Both docs share enough lines for similarity >= 60%.
+	smallDoc := mkMinK8sDocNode("cfg-small")
+	smallData := mkMappingNode([2]string{"key1", "val"})
+	smallDoc.Content = append(smallDoc.Content, mkScalarNode("data"), smallData)
 
-	// Build small doc: shared structure + small data
-	smallDoc := mkMinK8sDoc("cfg-small")
-	smallData := NewOrderedMap()
-	smallData.Keys = append(smallData.Keys, "key1")
-	smallData.Values["key1"] = "val"
-	smallDoc.Keys = append(smallDoc.Keys, "data")
-	smallDoc.Values["data"] = smallData
-
-	smallBytes := serializeDocument(smallDoc)
+	smallBytes := testSerializeDoc(smallDoc)
 	smallLen := len(smallBytes)
-
-	// We need maxLen such that smallLen*100/maxLen == 60 (integer division).
-	// That means maxLen = smallLen*100/60 (rounded so integer div gives 60).
 	targetMaxLen := smallLen * 100 / 60
 
-	// Build large doc: same shared keys + extra padding in a data value
-	largeDoc := mkMinK8sDoc("cfg-large")
-	largeData := NewOrderedMap()
-	largeData.Keys = append(largeData.Keys, "key1")
-	largeData.Values["key1"] = "val"
-
-	// Start with a padding key and adjust length
-	padValue := ""
-	largeData.Keys = append(largeData.Keys, "pad")
-	largeData.Values["pad"] = padValue
-	largeDoc.Keys = append(largeDoc.Keys, "data")
-	largeDoc.Values["data"] = largeData
+	largeDoc := mkMinK8sDocNode("cfg-large")
+	padNode := mkScalarNode("")
+	largeData := &yaml.Node{
+		Kind: yaml.MappingNode,
+		Tag:  "!!map",
+		Content: []*yaml.Node{
+			mkScalarNode("key1"), mkScalarNode("val"),
+			mkScalarNode("pad"), padNode,
+		},
+	}
+	largeDoc.Content = append(largeDoc.Content, mkScalarNode("data"), largeData)
 
 	// Binary search for the right padding length
 	lo, hi := 0, 1000
 	for lo < hi {
 		mid := (lo + hi) / 2
-		largeData.Values["pad"] = strings.Repeat("x", mid)
-		largeBytes := serializeDocument(largeDoc)
+		padNode.Value = strings.Repeat("x", mid)
+		largeBytes := testSerializeDoc(largeDoc)
 		if len(largeBytes) < targetMaxLen {
 			lo = mid + 1
 		} else {
@@ -993,8 +916,8 @@ func TestDetectRenames_SizeRatioBoundaryExact(t *testing.T) {
 		if padLen < 0 {
 			continue
 		}
-		largeData.Values["pad"] = strings.Repeat("x", padLen)
-		largeBytes := serializeDocument(largeDoc)
+		padNode.Value = strings.Repeat("x", padLen)
+		largeBytes := testSerializeDoc(largeDoc)
 		ratio := smallLen * 100 / len(largeBytes)
 		if ratio == renameScoreThreshold {
 			found = true
@@ -1002,13 +925,12 @@ func TestDetectRenames_SizeRatioBoundaryExact(t *testing.T) {
 		}
 	}
 	if !found {
-		// Fallback: adjust smallDoc padding to hit exact ratio
 		t.Fatalf("could not construct docs with byte-size ratio exactly %d%%; smallLen=%d, targetMaxLen=%d",
 			renameScoreThreshold, smallLen, targetMaxLen)
 	}
 
 	// Verify preconditions
-	largeBytes := serializeDocument(largeDoc)
+	largeBytes := testSerializeDoc(largeDoc)
 	minLen := min(smallLen, len(largeBytes))
 	maxLen := max(smallLen, len(largeBytes))
 	sizeRatio := minLen * 100 / maxLen
@@ -1023,11 +945,10 @@ func TestDetectRenames_SizeRatioBoundaryExact(t *testing.T) {
 		t.Fatalf("precondition: similarity %d%% < %d%%, need >= threshold", similarity, renameScoreThreshold)
 	}
 
-	// Size ratio == threshold → original code passes (60 < 60 = false), mutant rejects (60 <= 60 = true)
-	from := []any{smallDoc}
-	to := []any{largeDoc}
+	from := []*yaml.Node{smallDoc}
+	to := []*yaml.Node{largeDoc}
 	opts := &Options{DetectRenames: true}
-	matched, remainFrom, remainTo := detectRenames(from, to, []int{0}, []int{0}, opts)
+	matched, remainFrom, remainTo := testDetectRenames(from, to, []int{0}, []int{0}, opts)
 
 	if len(matched) != 1 {
 		t.Errorf("expected 1 match at size ratio exactly %d%% (passes < check), got %d; "+
@@ -1038,5 +959,37 @@ func TestDetectRenames_SizeRatioBoundaryExact(t *testing.T) {
 	}
 	if len(remainTo) != 0 {
 		t.Errorf("expected 0 remaining to, got %d", len(remainTo))
+	}
+}
+
+func TestDetectRenames_CyclicK8sYAML(t *testing.T) {
+	fromYAML := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-old\ndata: &self\n  k1: v1\n  k2: v2\n  k3: v3\n  loop: *self\n")
+	toYAML := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-new\ndata: &self\n  k1: v1\n  k2: v2\n  k3: v3\n  loop: *self\n")
+
+	diffs, err := compareWithTimeout(t, fromYAML, toYAML, &Options{DetectKubernetes: true, DetectRenames: true})
+	if err != nil {
+		t.Fatalf("Compare on cyclic renamed K8s YAML returned error: %v", err)
+	}
+	if len(diffs) != 1 || diffs[0].Type != DiffModified || diffs[0].Path.String() != "metadata.name" {
+		t.Fatalf("expected single metadata.name DiffModified after rename match, got %+v", diffs)
+	}
+}
+
+func TestDetectRenames_AliasBudgetExceeded(t *testing.T) {
+	aliased := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-a\ndata:\n  m: &m\n    x: 1\n  a: *m\n  b: *m\n")
+	plain := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-b\ndata:\n  x: 1\n")
+
+	// Exceeded on from-side serialization
+	bFrom := &aliasBudget{limit: 1}
+	matched, _, _ := detectRenames([]*yaml.Node{aliased}, []*yaml.Node{plain}, []int{0}, []int{0}, &Options{DetectRenames: true}, bFrom)
+	if !bFrom.exceeded || len(matched) != 0 {
+		t.Errorf("expected budget exceeded on from-side rename serialization, got exceeded=%v matched=%v", bFrom.exceeded, matched)
+	}
+
+	// Exceeded on to-side serialization
+	bTo := &aliasBudget{limit: 1}
+	matched, _, _ = detectRenames([]*yaml.Node{plain}, []*yaml.Node{aliased}, []int{0}, []int{0}, &Options{DetectRenames: true}, bTo)
+	if !bTo.exceeded || len(matched) != 0 {
+		t.Errorf("expected budget exceeded on to-side rename serialization, got exceeded=%v matched=%v", bTo.exceeded, matched)
 	}
 }

@@ -252,36 +252,6 @@ func githubTruncatedValue(val any, maxLines, maxRunes int) string {
 	return strings.Join(lines, "\n")
 }
 
-// githubCertValue replaces a single PEM certificate with its one-line summary,
-// mirroring what the detailed formatter does to added, removed and unchanged
-// values. Anything else comes back untouched.
-func githubCertValue(val any, enabled bool) any {
-	if !enabled {
-		return val
-	}
-	if s, ok := val.(string); ok && IsPEMCertificate(s) {
-		return FormatCertificate(s)
-	}
-	return val
-}
-
-// githubCertPair does the same for a modified pair, and like the detailed
-// formatter only when *both* sides are certificates — a certificate replaced by
-// something else is still best shown as a plain value change. Callers must run
-// this before the multiline check, or a rotated certificate takes the line-diff
-// path and renders as base64 instead of a summary.
-func githubCertPair(from, to any, enabled bool) (any, any) {
-	if !enabled {
-		return from, to
-	}
-	fromStr, fromOk := from.(string)
-	toStr, toOk := to.(string)
-	if fromOk && toOk && IsPEMCertificate(fromStr) && IsPEMCertificate(toStr) {
-		return FormatCertificate(fromStr), FormatCertificate(toStr)
-	}
-	return from, to
-}
-
 // githubDiffDescription describes a difference for a GitHub Actions annotation,
 // keeping multiline values bounded. A changed multiline string becomes a
 // collapsed line diff; every other value is truncated at gitHubMaxValueLines.
@@ -300,15 +270,15 @@ func githubDiffDescription(diff Difference, opts *FormatOptions) string {
 	switch diff.Type {
 	case DiffAdded:
 		return fmt.Sprintf("Added: %s%s = %s", diff.Path, docSuffix,
-			githubTruncatedValue(githubCertValue(diff.To, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
+			githubTruncatedValue(inspectCertificate(diff.To, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
 	case DiffRemoved:
 		return fmt.Sprintf("Removed: %s%s = %s", diff.Path, docSuffix,
-			githubTruncatedValue(githubCertValue(diff.From, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
+			githubTruncatedValue(inspectCertificate(diff.From, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
 	case DiffUnchanged:
 		return fmt.Sprintf("Unchanged: %s%s = %s", diff.Path, docSuffix,
-			githubTruncatedValue(githubCertValue(diff.To, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
+			githubTruncatedValue(inspectCertificate(diff.To, certs), gitHubMaxValueLines, gitHubMaxLineRunes))
 	case DiffModified:
-		from, to := githubCertPair(diff.From, diff.To, certs)
+		from, to := inspectCertificatePair(diff.From, diff.To, certs)
 		if fromStr, toStr, ok := multilineStrings(from, to); ok {
 			// A multiline pair keeps the multiline framing either way: when it
 			// is too far apart to diff, githubRewrittenPair says so rather than

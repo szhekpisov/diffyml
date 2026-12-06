@@ -35,7 +35,7 @@ func TestExtractPathOrder_EmptyPrefix(t *testing.T) {
 	// root is NOT registered and that the first-encountered top-level key gets
 	// the lowest index.
 	docs := nodesFromYAMLT(t, "beta: val1\nalpha: val2\n")
-	pathOrder := extractPathOrder(docs, nil, &Options{})
+	pathOrder := extractPathOrder(docs, nil, &Options{}, nil, nil)
 
 	// "beta" should come before "alpha" because it appears first in the map
 	betaIdx, hasBeta := pathOrder["beta"]
@@ -57,7 +57,7 @@ func TestExtractPathOrder_IndexIncrement(t *testing.T) {
 	// Flat mapping with three keys: kills any index-- mutation by asserting
 	// strictly increasing indices across successive top-level keys.
 	docs := nodesFromYAMLT(t, "first: a\nsecond: b\nthird: c\n")
-	pathOrder := extractPathOrder(docs, nil, &Options{})
+	pathOrder := extractPathOrder(docs, nil, &Options{}, nil, nil)
 
 	firstIdx := pathOrder["first"]
 	secondIdx := pathOrder["second"]
@@ -77,7 +77,7 @@ func TestExtractPathOrder_ListIndexIncrement(t *testing.T) {
 	// index than its first child "items.0". An index-- mutation would invert
 	// that, since the list prefix is registered before its items.
 	docs := nodesFromYAMLT(t, "items:\n  - item0\n  - item1\n")
-	pathOrder := extractPathOrder(docs, nil, &Options{})
+	pathOrder := extractPathOrder(docs, nil, &Options{}, nil, nil)
 
 	itemsIdx, hasItems := pathOrder["items"]
 	idx0, has0 := pathOrder["items.0"]
@@ -211,7 +211,7 @@ func TestExtractPathOrder_OrderedMapNestedIndexIncrement(t *testing.T) {
 	// non-empty (recursion into a child MappingNode). An index-- mutation
 	// would collapse all child path indices together.
 	docs := nodesFromYAMLT(t, "first:\n  x: val\nsecond:\n  y: val\nthird:\n  z: val\n")
-	pathOrder := extractPathOrder(docs, nil, &Options{})
+	pathOrder := extractPathOrder(docs, nil, &Options{}, nil, nil)
 
 	// Each nested OrderedMap prefix must get a strictly increasing index.
 	// With index-- mutation, they'd all get 0 or decreasing indices.
@@ -382,5 +382,21 @@ bravo:
 		if diffs[i].Path.String() != exp {
 			t.Errorf("diff[%d].Path = %q, want %q", i, diffs[i].Path.String(), exp)
 		}
+	}
+}
+
+func TestExtractPathOrder_PrunedSequenceAndNilDoc(t *testing.T) {
+	docs := nodesFromYAMLT(t, "items:\n  - name: a\n    v: 1\n  - name: b\n    v: 2\nother: x\n")
+	needed := map[string]bool{"items": false, "other": false}
+	order := extractPathOrder([]*yaml.Node{nil}, docs, &Options{}, needed, nil)
+
+	if _, ok := order["items"]; !ok {
+		t.Error("expected items to be registered")
+	}
+	if _, ok := order["items.a"]; ok {
+		t.Error("expected items.a to be pruned when items is a leaf needed path")
+	}
+	if order["items"] >= order["other"] {
+		t.Errorf("expected items (%d) < other (%d)", order["items"], order["other"])
 	}
 }

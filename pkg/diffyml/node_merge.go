@@ -121,6 +121,9 @@ func resolveMappingMergeKeys(n *yaml.Node, cycles map[*yaml.Node]bool) {
 // chain is broken (missing anchor) or self-referential. Non-alias inputs are
 // returned unchanged.
 func resolveAlias(n *yaml.Node) *yaml.Node {
+	if n == nil || n.Kind != yaml.AliasNode {
+		return n
+	}
 	seen := make(map[*yaml.Node]bool)
 	for n != nil && n.Kind == yaml.AliasNode {
 		if seen[n] {

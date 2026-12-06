@@ -71,10 +71,22 @@ func (s *similarityIndex) score(other *similarityIndex) int {
 	return matching * 100 / maxLines
 }
 
-// serializeDocument converts a parsed YAML document to YAML bytes for similarity comparison.
-// valueToYAMLNode always produces a valid *yaml.Node, so yaml.Marshal cannot fail here.
-func serializeDocument(doc any) []byte {
-	node := valueToYAMLNode(doc)
+// serializeDocument converts a parsed YAML document node to YAML bytes for
+// similarity comparison. Non-aliased nodes marshal directly via yaml.Marshal
+// without intermediate Go materialization; aliased nodes (including cyclic
+// anchors) fall back to cycle-safe materialization with alias-budget tracking.
+func serializeDocument(node *yaml.Node, budget *aliasBudget) []byte {
+	node = resolveNode(node)
+	if node == nil {
+		return nil
+	}
+	if nodeHasAlias(node) {
+		val := nodeToInterfaceWithBudget(node, budget)
+		if budget.exceeded {
+			return nil
+		}
+		node = valueToYAMLNode(val)
+	}
 	data, _ := yaml.Marshal(node)
 	return data
 }
@@ -87,9 +99,9 @@ type renamePair struct {
 }
 
 // filterK8sDocuments separates unmatched indices into K8s and non-K8s groups.
-func filterK8sDocuments(docs []any, indices []int) (k8s, nonK8s []int) {
+func filterK8sDocuments(docs []*yaml.Node, indices []int) (k8s, nonK8s []int) {
 	for _, idx := range indices {
-		if docs[idx] != nil && IsKubernetesResource(docs[idx]) {
+		if isKubernetesResourceNode(docs[idx]) {
 			k8s = append(k8s, idx)
 		} else {
 			nonK8s = append(nonK8s, idx)
@@ -99,15 +111,21 @@ func filterK8sDocuments(docs []any, indices []int) (k8s, nonK8s []int) {
 }
 
 // buildRenamePairs builds scored rename pairs from K8s candidate indices.
-func buildRenamePairs(from, to []any, k8sFrom, k8sTo []int) []renamePair {
-	fromCandidates := make(map[int]*similarityIndex)
-	toCandidates := make(map[int]*similarityIndex)
+func buildRenamePairs(from, to []*yaml.Node, k8sFrom, k8sTo []int, budget *aliasBudget) []renamePair {
+	fromCandidates := make(map[int]*similarityIndex, len(k8sFrom))
+	toCandidates := make(map[int]*similarityIndex, len(k8sTo))
 
 	for _, idx := range k8sFrom {
-		fromCandidates[idx] = newSimilarityIndex(serializeDocument(from[idx]))
+		fromCandidates[idx] = newSimilarityIndex(serializeDocument(from[idx], budget))
+		if budget.exceeded {
+			return nil
+		}
 	}
 	for _, idx := range k8sTo {
-		toCandidates[idx] = newSimilarityIndex(serializeDocument(to[idx]))
+		toCandidates[idx] = newSimilarityIndex(serializeDocument(to[idx], budget))
+		if budget.exceeded {
+			return nil
+		}
 	}
 
 	var pairs []renamePair
@@ -146,7 +164,7 @@ func greedyAssignRenames(pairs []renamePair) (matched map[int]int, assignedFrom,
 }
 
 // detectRenames finds renamed documents among unmatched K8s resources.
-func detectRenames(from, to []any, unmatchedFrom, unmatchedTo []int, opts *Options) (renameMatched map[int]int, remainingFrom, remainingTo []int) {
+func detectRenames(from, to []*yaml.Node, unmatchedFrom, unmatchedTo []int, opts *Options, budget *aliasBudget) (renameMatched map[int]int, remainingFrom, remainingTo []int) {
 	renameMatched = make(map[int]int)
 
 	if !opts.DetectRenames || len(unmatchedFrom) == 0 || len(unmatchedTo) == 0 {
@@ -165,7 +183,10 @@ func detectRenames(from, to []any, unmatchedFrom, unmatchedTo []int, opts *Optio
 		return renameMatched, remainingFrom, remainingTo
 	}
 
-	pairs := buildRenamePairs(from, to, k8sFrom, k8sTo)
+	pairs := buildRenamePairs(from, to, k8sFrom, k8sTo, budget)
+	if budget.exceeded {
+		return renameMatched, remainingFrom, remainingTo
+	}
 
 	slices.SortStableFunc(pairs, func(a, b renamePair) int {
 		return cmp.Or(

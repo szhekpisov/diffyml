@@ -52,7 +52,7 @@ func (f *DetailedFormatter) Format(diffs []Difference, opts *FormatOptions) stri
 
 // formatHeader renders a summary header line.
 func (f *DetailedFormatter) formatHeader(sb *strings.Builder, diffs []Difference, opts *FormatOptions) {
-	sb.WriteString(colorStart(opts, f.colorModified(opts)))
+	sb.WriteString(colorStart(opts, f.color(ColorRoleModified, opts)))
 	// Inverse mode (Options.Unchanged) emits only DiffUnchanged entries; use
 	// distinct wording. Normal mode is unaffected.
 	if opts.Unchanged {
@@ -147,7 +147,7 @@ func (f *DetailedFormatter) writeBold(sb *strings.Builder, text string, opts *Fo
 // writeDocLabel writes a document label suffix in light steel blue.
 func (f *DetailedFormatter) writeDocLabel(sb *strings.Builder, label string, opts *FormatOptions) {
 	sb.WriteString("  ")
-	sb.WriteString(colorStart(opts, resolvedPalette(opts).ColorCode(ColorRoleDocName, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, f.color(ColorRoleDocName, opts)))
 	fmt.Fprintf(sb, "(%s)", label)
 	sb.WriteString(colorEnd(opts))
 }
@@ -219,7 +219,7 @@ func (f *DetailedFormatter) formatEntryBatch(sb *strings.Builder, diffs []Differ
 	}
 
 	sb.WriteString("  ")
-	sb.WriteString(colorStart(opts, f.colorModified(opts)))
+	sb.WriteString(colorStart(opts, f.color(ColorRoleModified, opts)))
 	fmt.Fprintf(sb, "%s %s %s %s:", symbol, countStr, noun, action)
 	sb.WriteString(colorEnd(opts))
 	sb.WriteString("\n")
@@ -231,11 +231,7 @@ func (f *DetailedFormatter) formatEntryBatch(sb *strings.Builder, diffs []Differ
 		} else {
 			val = diff.From
 		}
-		if !opts.NoCertInspection {
-			if s, ok := val.(string); ok && IsPEMCertificate(s) {
-				val = FormatCertificate(s)
-			}
-		}
+		val = inspectCertificate(val, !opts.NoCertInspection)
 		if isDocLevel {
 			f.renderDocumentValue(sb, val, symbol, 4, opts)
 		} else {
@@ -251,12 +247,12 @@ func (f *DetailedFormatter) formatChangeDescriptor(sb *strings.Builder, diff Dif
 	case DiffModified:
 		f.formatModified(sb, diff, opts)
 	case DiffOrderChanged:
-		f.writeDescriptorLine(sb, "  ⇆ order changed", f.colorModified, opts)
+		f.writeDescriptorLine(sb, "  ⇆ order changed", ColorRoleModified, opts)
 		if diff.From != nil {
-			f.writeColoredLine(sb, fmt.Sprintf("    - %s", formatCommaSeparated(diff.From)), f.colorRemoved(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    - %s", formatCommaSeparated(diff.From)), f.color(ColorRoleRemoved, opts), opts)
 		}
 		if diff.To != nil {
-			f.writeColoredLine(sb, fmt.Sprintf("    + %s", formatCommaSeparated(diff.To)), f.colorAdded(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    + %s", formatCommaSeparated(diff.To)), f.color(ColorRoleAdded, opts), opts)
 		}
 		sb.WriteString("\n")
 	}
@@ -272,12 +268,12 @@ func (f *DetailedFormatter) formatModified(sb *strings.Builder, diff Difference,
 		if opts.Color {
 			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s%s%s to %s%s%s",
 				styleItalic, fromType, styleItalicOff,
-				styleItalic, toType, styleItalicOff), f.colorModified, opts)
+				styleItalic, toType, styleItalicOff), ColorRoleModified, opts)
 		} else {
-			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s to %s", fromType, toType), f.colorModified, opts)
+			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s to %s", fromType, toType), ColorRoleModified, opts)
 		}
-		f.writeTypeChangeValue(sb, diff.From, "-", f.colorRemoved(opts), opts)
-		f.writeTypeChangeValue(sb, diff.To, "+", f.colorAdded(opts), opts)
+		f.writeTypeChangeValue(sb, diff.From, "-", f.color(ColorRoleRemoved, opts), opts)
+		f.writeTypeChangeValue(sb, diff.To, "+", f.color(ColorRoleAdded, opts), opts)
 		sb.WriteString("\n")
 		return
 	}
@@ -288,10 +284,8 @@ func (f *DetailedFormatter) formatModified(sb *strings.Builder, diff Difference,
 
 	if fromOk && toOk {
 		// Certificate inspection: transform PEM certs to single-line summaries
-		if !opts.NoCertInspection && IsPEMCertificate(fromStr) && IsPEMCertificate(toStr) {
-			fromStr = FormatCertificate(fromStr)
-			toStr = FormatCertificate(toStr)
-		}
+		inspFrom, inspTo := inspectCertificatePair(fromStr, toStr, !opts.NoCertInspection)
+		fromStr, toStr = inspFrom.(string), inspTo.(string)
 
 		// Multiline detection (before whitespace-only check, so multiline
 		// strings get a readable line-by-line diff instead of a single
@@ -303,9 +297,9 @@ func (f *DetailedFormatter) formatModified(sb *strings.Builder, diff Difference,
 
 		// Whitespace-only change detection (single-line strings only)
 		if isWhitespaceOnlyChange(fromStr, toStr) {
-			f.writeDescriptorLine(sb, "  ± whitespace only change", f.colorModified, opts)
-			f.writeColoredLine(sb, fmt.Sprintf("    - %s", visualizeWhitespace(fromStr)), f.colorRemoved(opts), opts)
-			f.writeColoredLine(sb, fmt.Sprintf("    + %s", visualizeWhitespace(toStr)), f.colorAdded(opts), opts)
+			f.writeDescriptorLine(sb, "  ± whitespace only change", ColorRoleModified, opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    - %s", visualizeWhitespace(fromStr)), f.color(ColorRoleRemoved, opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    + %s", visualizeWhitespace(toStr)), f.color(ColorRoleAdded, opts), opts)
 			sb.WriteString("\n")
 			return
 		}
@@ -336,7 +330,7 @@ func (f *DetailedFormatter) detectMultiDoc(diffs []Difference) bool {
 // when color is enabled and the values are similar enough, otherwise falls back
 // to plain colored lines.
 func (f *DetailedFormatter) writeValueChange(sb *strings.Builder, from, to string, opts *FormatOptions) {
-	f.writeDescriptorLine(sb, "  ± value change", f.colorModified, opts)
+	f.writeDescriptorLine(sb, "  ± value change", ColorRoleModified, opts)
 	if opts.Color {
 		if fromSegs, toSegs := computeInlineDiff(from, to); fromSegs != nil {
 			f.writeInlineDiffLine(sb, "    - ", fromSegs, ColorRoleRemoved, opts)
@@ -345,8 +339,8 @@ func (f *DetailedFormatter) writeValueChange(sb *strings.Builder, from, to strin
 			return
 		}
 	}
-	f.writeColoredLine(sb, fmt.Sprintf("    - %s", from), f.colorRemoved(opts), opts)
-	f.writeColoredLine(sb, fmt.Sprintf("    + %s", to), f.colorAdded(opts), opts)
+	f.writeColoredLine(sb, fmt.Sprintf("    - %s", from), f.color(ColorRoleRemoved, opts), opts)
+	f.writeColoredLine(sb, fmt.Sprintf("    + %s", to), f.color(ColorRoleAdded, opts), opts)
 	sb.WriteString("\n")
 }
 
@@ -370,20 +364,16 @@ func (f *DetailedFormatter) writeKeyValueLine(sb *strings.Builder, keyText strin
 	sb.WriteString("\n")
 }
 
-// writeDescriptorLine writes a descriptor line using a color function.
-func (f *DetailedFormatter) writeDescriptorLine(sb *strings.Builder, text string, colorFn func(*FormatOptions) string, opts *FormatOptions) {
-	sb.WriteString(colorStart(opts, colorFn(opts)))
-	sb.WriteString(text)
-	sb.WriteString(colorEnd(opts))
-	sb.WriteString("\n")
+// writeDescriptorLine writes a descriptor line colored with the given role.
+func (f *DetailedFormatter) writeDescriptorLine(sb *strings.Builder, text string, role ColorRole, opts *FormatOptions) {
+	f.writeColoredLine(sb, text, f.color(role, opts), opts)
 }
 
 // writeInlineDiffLine writes a prefixed line with inline diff highlighting.
 // Changed segments are rendered in bold with the base color; unchanged segments
 // use a dimmed color for visual contrast.
 func (f *DetailedFormatter) writeInlineDiffLine(sb *strings.Builder, prefix string, segments []inlineSegment, role ColorRole, opts *FormatOptions) {
-	p := resolvedPalette(opts)
-	baseColor := p.ColorCode(role, opts.TrueColor)
+	baseColor := f.color(role, opts)
 	dim := dimColorCode(role, opts)
 	sb.WriteString(colorStart(opts, dim))
 	sb.WriteString(prefix)
@@ -392,22 +382,8 @@ func (f *DetailedFormatter) writeInlineDiffLine(sb *strings.Builder, prefix stri
 	sb.WriteString("\n")
 }
 
-// Color helper methods for DetailedFormatter
-
-func (f *DetailedFormatter) colorAdded(opts *FormatOptions) string {
-	return resolvedPalette(opts).ColorCode(ColorRoleAdded, opts.TrueColor)
-}
-
-func (f *DetailedFormatter) colorRemoved(opts *FormatOptions) string {
-	return resolvedPalette(opts).ColorCode(ColorRoleRemoved, opts.TrueColor)
-}
-
-func (f *DetailedFormatter) colorModified(opts *FormatOptions) string {
-	return resolvedPalette(opts).ColorCode(ColorRoleModified, opts.TrueColor)
-}
-
-func (f *DetailedFormatter) colorContext(opts *FormatOptions) string {
-	return resolvedPalette(opts).ColorCode(ColorRoleContext, opts.TrueColor)
+func (f *DetailedFormatter) color(role ColorRole, opts *FormatOptions) string {
+	return resolvedPalette(opts).ColorCode(role, opts.TrueColor)
 }
 
 // --- Pure utility helpers used across the detailed formatter ---

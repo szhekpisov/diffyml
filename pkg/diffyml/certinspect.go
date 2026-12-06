@@ -89,11 +89,8 @@ func inspectCertificatePair(from, to any, enabled bool) (any, any) {
 	if !enabled {
 		return from, to
 	}
-	fromStr, fromOk := from.(string)
-	toStr, toOk := to.(string)
-	if !fromOk || !toOk {
-		return from, to
-	}
+	fromStr, _ := from.(string)
+	toStr, _ := to.(string)
 	fromCert, ok := parseSinglePEMCert(fromStr)
 	if !ok {
 		return from, to

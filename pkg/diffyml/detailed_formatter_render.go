@@ -126,7 +126,7 @@ func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val an
 		return
 	}
 
-	if str, ok := val.(string); ok && strings.Contains(str, "\n") {
+	if str, _ := val.(string); strings.Contains(str, "\n") {
 		// For multiline, content indentation is always baseIndent+2 regardless of prefix
 		mlIndent := indent
 		if prefix != "" {

@@ -194,11 +194,7 @@ func stringScalarNodeValue(n *yaml.Node) (string, bool) {
 }
 
 func formatK8sFieldNode(n *yaml.Node) string {
-	n = resolveNode(n)
-	if n.Kind == yaml.ScalarNode {
-		return sprintIdentifier(resolveScalar(n))
-	}
-	return fmt.Sprintf("%v", nodeToInterface(n))
+	return sprintIdentifier(nodeToInterface(n))
 }
 
 // identifierFromMap extracts an identifier value from an *OrderedMap or
@@ -379,10 +375,6 @@ func (c *docComparator) walkMatchedK8sDocs(
 // compareK8sDocs compares Kubernetes document node trees by matching them on
 // their resource identifier (and optional rename detection).
 func (c *docComparator) compareK8sDocs(fromNodes, toNodes []*yaml.Node) []Difference {
-	if c.cycles.budget.exceeded {
-		return nil
-	}
-
 	var diffs []Difference
 
 	matched, unmatchedFrom, unmatchedTo := matchK8sDocuments(fromNodes, toNodes, c.opts)
@@ -394,11 +386,13 @@ func (c *docComparator) compareK8sDocs(fromNodes, toNodes []*yaml.Node) []Differ
 	}
 
 	diffs = append(diffs, c.walkMatchedK8sDocs(matched, fromNodes, toNodes, false, c.compareNodes)...)
+	// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; subsequent budget checks return nil either way"
 	if c.cycles.budget.exceeded {
 		return nil
 	}
 
 	renameMatched, remainingFrom, remainingTo := detectRenames(fromNodes, toNodes, unmatchedFrom, unmatchedTo, c.opts, c.cycles.budget)
+	// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; the post-renameMatched budget check returns nil either way"
 	if c.cycles.budget.exceeded {
 		return nil
 	}

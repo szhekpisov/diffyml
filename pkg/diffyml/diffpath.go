@@ -13,18 +13,7 @@ type DiffPath []string
 // Segments containing dots are bracket-quoted (e.g., [helm.sh/chart]).
 // Document index segments like [0] are written as-is without a preceding dot.
 func (p DiffPath) String() string {
-	if len(p) == 0 {
-		return ""
-	}
-	n := len(p) - 1
-	for _, seg := range p {
-		n += len(seg)
-		if strings.Contains(seg, ".") {
-			n += 2
-		}
-	}
 	var sb strings.Builder
-	sb.Grow(n)
 	for _, seg := range p {
 		switch {
 		case strings.Contains(seg, "."):

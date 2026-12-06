@@ -180,13 +180,11 @@ func nestedKeyPathsFrom(base DiffPath, diff Difference, additionalIdentifiers []
 // lists are traversed so deep filters can match collapsed subtrees. List items
 // expose both bare numeric indices and identifier aliases when available.
 func appendValuePaths(paths []string, bases []DiffPath, value any, additionalIdentifiers []string) []string {
-	if _, ok := forEachMapEntry(value, func(key string, child any) {
+	forEachMapEntry(value, func(key string, child any) {
 		aliases := mappingValuePathAliases(bases, key)
 		paths = appendAliasStrings(paths, aliases)
 		paths = appendValuePaths(paths, aliases, child, additionalIdentifiers)
-	}); ok {
-		return paths
-	}
+	})
 	if v, ok := value.([]any); ok {
 		for i, elem := range v {
 			aliases := sequenceValuePathAliases(bases, elem, i, additionalIdentifiers)

@@ -853,6 +853,7 @@ func (s *nodeVisitedSet) equalNodes(fromN, toN *yaml.Node, opts *Options) bool {
 	default:
 		// ScalarNode: isNullNode already excluded !!null on both sides.
 		// Fast-path !!str scalars directly to avoid boxing into any.
+		// gomutants:disable-next-line BRANCH_IF reason="fast-path optimization avoiding any boxing; falling through to equalValues(resolveScalar(...)) returns the same result"
 		if fromN.Tag == "!!str" && toN.Tag == "!!str" {
 			return equalStrings(fromN.Value, toN.Value, opts)
 		}

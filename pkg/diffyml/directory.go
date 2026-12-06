@@ -103,6 +103,7 @@ func BuildFilePairPlan(fromDir, toDir string) ([]FilePair, error) {
 			})
 			i++
 			j++
+		// gomutants:disable-next-line CONDITIONALS_BOUNDARY reason="previous case already handled fromFiles[i] == toFiles[j] when both indices are in bounds"
 		case j >= len(toFiles) || (i < len(fromFiles) && fromFiles[i] < toFiles[j]):
 			name := fromFiles[i]
 			pairs = append(pairs, FilePair{

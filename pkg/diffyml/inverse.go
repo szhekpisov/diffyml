@@ -52,14 +52,11 @@ func (c *docComparator) collectUnchangedRoot(path DiffPath, fromN, toN *yaml.Nod
 // Mirrors compareK8sDocs' matching, but emits nothing for order changes or for
 // documents present on only one side (those are not "unchanged").
 func (c *docComparator) collectUnchangedK8sDocs(fromNodes, toNodes []*yaml.Node) []Difference {
-	if c.cycles.budget.exceeded {
-		return nil
-	}
-
 	matched, unmatchedFrom, unmatchedTo := matchK8sDocuments(fromNodes, toNodes, c.opts)
 
 	var diffs []Difference
 	diffs = append(diffs, c.walkMatchedK8sDocs(matched, fromNodes, toNodes, false, c.collectUnchangedRoot)...)
+	// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; the post-detectRenames budget check returns nil either way"
 	if c.cycles.budget.exceeded {
 		return nil
 	}
@@ -245,11 +242,8 @@ func (c *docComparator) collectUnchangedSequenceByIdentifier(path DiffPath, from
 
 	var diffs []Difference
 	for i, id := range fromIdx.itemID {
-		if id == nil || fromIdx.byID[id] != i {
-			continue
-		}
 		toPos, ok := toIdx.byID[id]
-		if !ok {
+		if !ok || fromIdx.byID[id] != i {
 			continue
 		}
 		// Identifier-matched sequence element: a collapse here is a list item.

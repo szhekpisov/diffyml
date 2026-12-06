@@ -117,6 +117,7 @@ func buildRenamePairs(from, to []*yaml.Node, k8sFrom, k8sTo []int, budget *alias
 
 	for _, idx := range k8sFrom {
 		fromCandidates[idx] = newSimilarityIndex(serializeDocument(from[idx], budget))
+		// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; the k8sTo loop checks budget.exceeded and returns nil either way (or k8sTo is empty and pairs is nil)"
 		if budget.exceeded {
 			return nil
 		}
@@ -185,7 +186,7 @@ func detectRenames(from, to []*yaml.Node, unmatchedFrom, unmatchedTo []int, opts
 
 	pairs := buildRenamePairs(from, to, k8sFrom, k8sTo, budget)
 	if budget.exceeded {
-		return renameMatched, remainingFrom, remainingTo
+		return nil, nil, nil
 	}
 
 	slices.SortStableFunc(pairs, func(a, b renamePair) int {

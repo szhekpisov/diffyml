@@ -157,11 +157,9 @@ func Compare(from, to []byte, opts *Options) ([]Difference, error) {
 	if err != nil {
 		return nil, err
 	}
+	// gomutants:disable-next-line CONDITIONALS_BOUNDARY,INTEGER_DECREMENT reason="sorting 0 or 1 diffs is a no-op; fast path skips path-order extraction"
 	if len(diffs) > 1 {
-		var pathOrder map[string]int
-		if needed := buildNeededPaths(diffs); len(needed) > 0 {
-			pathOrder = extractPathOrder(fromNodes, toNodes, opts, needed, &aliasBudget{limit: budget.limit})
-		}
+		pathOrder := extractPathOrder(fromNodes, toNodes, opts, buildNeededPaths(diffs), &aliasBudget{limit: budget.limit})
 		sortDiffsWithOrder(diffs, pathOrder)
 	}
 
@@ -187,8 +185,8 @@ func appendPathSegment(buf []byte, seg string) []byte {
 // look up for diffs. A value of true marks a strict prefix that pathWalker must
 // descend into; false marks a leaf path that only needs to be registered.
 func buildNeededPaths(diffs []Difference) map[string]bool {
-	needed := make(map[string]bool, len(diffs)*2)
-	buf := make([]byte, 0, 128)
+	needed := make(map[string]bool, len(diffs))
+	var buf []byte
 	for i := range diffs {
 		p := diffs[i].Path
 		buf = buf[:0]
@@ -376,10 +374,6 @@ type diffSortKey struct {
 }
 
 func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
-	if len(diffs) <= 1 {
-		return
-	}
-
 	keys := make([]diffSortKey, len(diffs))
 	for i, d := range diffs {
 		pathStr := d.Path.String()
@@ -397,7 +391,8 @@ func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
 			hasRoot:    hasRoot,
 			hasExact:   hasExact,
 		}
-		if !hasExact && len(pathOrder) > 0 {
+		// gomutants:disable-next-line EXPRESSION_REMOVE reason="optimization; compareDiffSortKeys returns on hasExact before reading parentOrder"
+		if !hasExact {
 			for p := d.Path.Parent(); !p.IsEmpty(); p = p.Parent() {
 				if order, ok := pathOrder[p.String()]; ok {
 					k.parentOrder = order
@@ -411,21 +406,11 @@ func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
 
 	slices.SortStableFunc(keys, compareDiffSortKeys)
 
-	// Permute diffs in-place according to sorted keys without allocating a copy.
-	for i := range keys {
-		if keys[i].idx == i || keys[i].idx < 0 {
-			continue
-		}
-		tmp := diffs[i]
-		cur := i
-		for next := keys[cur].idx; next != i; next = keys[cur].idx {
-			keys[cur].idx = -1
-			diffs[cur] = diffs[next]
-			cur = next
-		}
-		keys[cur].idx = -1
-		diffs[cur] = tmp
+	sorted := make([]Difference, len(diffs))
+	for i, k := range keys {
+		sorted[i] = diffs[k.idx]
 	}
+	copy(diffs, sorted)
 }
 
 func compareDiffSortKeys(a, b diffSortKey) int {

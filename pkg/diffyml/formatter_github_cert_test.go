@@ -157,26 +157,26 @@ func TestGithubDiffDescription_NilOptionsInspectsCerts(t *testing.T) {
 	}
 }
 
-func TestGithubCertHelpers_PassThrough(t *testing.T) {
+func TestInspectCertHelpers_PassThrough(t *testing.T) {
 	cert, _ := githubTestCerts(t)
 
 	t.Run("value: non-string", func(t *testing.T) {
-		if got := githubCertValue(42, true); got != 42 {
+		if got := inspectCertificate(42, true); got != 42 {
 			t.Errorf("expected 42 untouched, got %v", got)
 		}
 	})
 	t.Run("value: non-cert string", func(t *testing.T) {
-		if got := githubCertValue("plain", true); got != "plain" {
+		if got := inspectCertificate("plain", true); got != "plain" {
 			t.Errorf("expected the string untouched, got %v", got)
 		}
 	})
 	t.Run("value: disabled", func(t *testing.T) {
-		if got := githubCertValue(cert, false); got != cert {
+		if got := inspectCertificate(cert, false); got != cert {
 			t.Errorf("expected the PEM untouched when disabled")
 		}
 	})
 	t.Run("pair: non-string side", func(t *testing.T) {
-		from, to := githubCertPair(cert, 42, true)
+		from, to := inspectCertificatePair(cert, 42, true)
 		if from != cert || to != 42 {
 			t.Errorf("expected both sides untouched, got %v / %v", from, to)
 		}
@@ -221,14 +221,14 @@ func TestGitHubFormatter_CertInspection_ChainIsNotSummarized(t *testing.T) {
 	})
 
 	t.Run("helpers directly", func(t *testing.T) {
-		if got := githubCertValue(chain, true); got != chain {
-			t.Errorf("githubCertValue summarized a bundle: %v", got)
+		if got := inspectCertificate(chain, true); got != chain {
+			t.Errorf("inspectCertificate summarized a bundle: %v", got)
 		}
-		if from, to := githubCertPair(chain, second, true); from != chain || to != second {
-			t.Errorf("githubCertPair summarized a pair whose from side is a bundle")
+		if from, to := inspectCertificatePair(chain, second, true); from != chain || to != second {
+			t.Errorf("inspectCertificatePair summarized a pair whose from side is a bundle")
 		}
-		if from, to := githubCertPair(second, chain, true); from != second || to != chain {
-			t.Errorf("githubCertPair summarized a pair whose to side is a bundle")
+		if from, to := inspectCertificatePair(second, chain, true); from != second || to != chain {
+			t.Errorf("inspectCertificatePair summarized a pair whose to side is a bundle")
 		}
 	})
 }

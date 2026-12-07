@@ -437,28 +437,11 @@ func (f *GitHubFormatter) Format(diffs []Difference, opts *FormatOptions) string
 	if len(diffs) == 0 {
 		return ""
 	}
-
 	filePath := ""
 	if opts != nil {
 		filePath = opts.FilePath
 	}
-
-	var sb strings.Builder
-	counts := map[string]int{}
-	omitted := map[string]int{}
-
-	for _, diff := range diffs {
-		cmd, title := gitHubCommand(diff.Type)
-		if counts[cmd] < gitHubAnnotationLimit {
-			gitHubWriteCommand(&sb, cmd, title, githubDiffDescription(diff, opts), filePath)
-			counts[cmd]++
-		} else {
-			omitted[cmd]++
-		}
-	}
-
-	gitHubWriteSummaries(&sb, omitted)
-	return sb.String()
+	return f.FormatAll([]DiffGroup{{FilePath: filePath, Diffs: diffs}}, opts)
 }
 
 // gitHubWriteCommand writes a single GitHub Actions workflow command to the
@@ -578,83 +561,117 @@ func gitLabFingerprint(filePath, description string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// gitLabLines represents the location.lines object in a GitLab Code Quality report.
+type gitLabLines struct {
+	Begin int `json:"begin"`
+}
+
+// gitLabLocation represents the location object in a GitLab Code Quality report.
+type gitLabLocation struct {
+	Path  string      `json:"path"`
+	Lines gitLabLines `json:"lines"`
+}
+
+// gitLabIssue represents a single entry in a GitLab Code Quality JSON report.
+type gitLabIssue struct {
+	Description string         `json:"description"`
+	CheckName   string         `json:"check_name"`
+	Fingerprint string         `json:"fingerprint"`
+	Severity    string         `json:"severity"`
+	Location    gitLabLocation `json:"location"`
+}
+
+// jsonString encodes s as an RFC 8259 JSON string literal without HTML escaping.
+func jsonString(s string) string {
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	// encoding/json cannot fail on a Go string.
+	_ = enc.Encode(s)
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+// formatJSON renders a gitLabIssue as a single-line JSON object matching the
+// GitLab Code Quality output layout (with spaces after colons and commas).
+func (i gitLabIssue) formatJSON() string {
+	return fmt.Sprintf(
+		`{"description": %s, "check_name": %s, "fingerprint": %s, "severity": %s, "location": {"path": %s, "lines": {"begin": %d}}}`,
+		jsonString(i.Description),
+		jsonString(i.CheckName),
+		jsonString(i.Fingerprint),
+		jsonString(i.Severity),
+		jsonString(i.Location.Path),
+		i.Location.Lines.Begin,
+	)
+}
+
+func newGitLabIssue(diff Difference, displayDesc, fpFilePath, fpDesc, locationPath string) gitLabIssue {
+	return gitLabIssue{
+		Description: displayDesc,
+		CheckName:   gitLabCheckName(diff.Type),
+		Fingerprint: gitLabFingerprint(fpFilePath, fpDesc),
+		Severity:    gitLabSeverity(diff.Type),
+		Location: gitLabLocation{
+			Path:  locationPath,
+			Lines: gitLabLines{Begin: 1},
+		},
+	}
+}
+
+func formatGitLabIssues(issues []gitLabIssue) string {
+	if len(issues) == 0 {
+		return "[]\n"
+	}
+	var sb strings.Builder
+	sb.WriteString("[\n")
+	for i, issue := range issues {
+		sb.WriteString("  ")
+		sb.WriteString(issue.formatJSON())
+		if i < len(issues)-1 {
+			sb.WriteByte(',')
+		}
+		sb.WriteByte('\n')
+	}
+	sb.WriteString("]\n")
+	return sb.String()
+}
+
 // FormatSingle renders a single difference in GitLab CI JSON format (without array wrapper).
 func (f *GitLabFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
 	desc := diffDescription(diff)
-	return fmt.Sprintf(
-		`{"description": %q, "check_name": %q, "fingerprint": %q, "severity": %q, "location": {"path": %q, "lines": {"begin": 1}}}`+"\n",
-		desc, gitLabCheckName(diff.Type), gitLabFingerprint("", desc), gitLabSeverity(diff.Type), diff.Path,
-	)
+	return newGitLabIssue(diff, desc, "", desc, diff.Path.String()).formatJSON() + "\n"
 }
 
 // Format renders differences in GitLab CI format.
 func (f *GitLabFormatter) Format(diffs []Difference, opts *FormatOptions) string {
-	if len(diffs) == 0 {
-		return "[]\n"
-	}
-
 	if opts == nil {
 		opts = DefaultFormatOptions()
 	}
 
-	var sb strings.Builder
-	sb.WriteString("[\n")
-
+	issues := make([]gitLabIssue, len(diffs))
 	for i, diff := range diffs {
 		desc := diffDescription(diff)
 		locationPath := opts.FilePath
 		if locationPath == "" {
 			locationPath = diff.Path.String()
 		}
-		fmt.Fprintf(&sb,
-			`  {"description": %q, "check_name": %q, "fingerprint": %q, "severity": %q, "location": {"path": %q, "lines": {"begin": 1}}}`,
-			desc, gitLabCheckName(diff.Type), gitLabFingerprint(opts.FilePath, desc), gitLabSeverity(diff.Type), locationPath)
-
-		if i < len(diffs)-1 {
-			sb.WriteString(",")
-		}
-		sb.WriteString("\n")
+		issues[i] = newGitLabIssue(diff, desc, opts.FilePath, desc, locationPath)
 	}
-
-	sb.WriteString("]\n")
-	return sb.String()
+	return formatGitLabIssues(issues)
 }
 
 // FormatAll renders all diff groups as a single JSON array for directory mode.
 // Implements StructuredFormatter interface.
 func (f *GitLabFormatter) FormatAll(groups []DiffGroup, _ *FormatOptions) string {
-	// Count total diffs for comma handling
-	total := 0
-	for _, g := range groups {
-		total += len(g.Diffs)
-	}
-
-	if total == 0 {
-		return "[]\n"
-	}
-
-	var sb strings.Builder
-	sb.WriteString("[\n")
-
-	idx := 0
+	var issues []gitLabIssue
 	for _, group := range groups {
 		for _, diff := range group.Diffs {
 			baseDesc := diffDescription(diff)
 			displayDesc := fmt.Sprintf("[%s] %s", group.FilePath, baseDesc)
-			fmt.Fprintf(&sb,
-				`  {"description": %q, "check_name": %q, "fingerprint": %q, "severity": %q, "location": {"path": %q, "lines": {"begin": 1}}}`,
-				displayDesc, gitLabCheckName(diff.Type), gitLabFingerprint(group.FilePath, baseDesc), gitLabSeverity(diff.Type), group.FilePath)
-
-			if idx < total-1 {
-				sb.WriteString(",")
-			}
-			sb.WriteString("\n")
-			idx++
+			issues = append(issues, newGitLabIssue(diff, displayDesc, group.FilePath, baseDesc, group.FilePath))
 		}
 	}
-
-	sb.WriteString("]\n")
-	return sb.String()
+	return formatGitLabIssues(issues)
 }
 
 // JSONFormatter renders differences as machine-readable JSON.

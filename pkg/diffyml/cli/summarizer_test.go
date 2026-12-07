@@ -453,7 +453,7 @@ func TestBuildPrompt_TruncationRemainingCount(t *testing.T) {
 	}
 }
 
-func TestRemainingPromptItems_SkipsEmptyAndConsumedGroups(t *testing.T) {
+func TestCountPromptItems_SkipsEmptyGroups(t *testing.T) {
 	groups := []diffyml.DiffGroup{
 		{FilePath: "empty.yaml"},
 		{
@@ -465,14 +465,13 @@ func TestRemainingPromptItems_SkipsEmptyAndConsumedGroups(t *testing.T) {
 		},
 	}
 
-	changes, files := remainingPromptItems(groups, 0, 0)
+	changes, files := countPromptItems(groups)
 	if changes != 2 || files != 1 {
-		t.Errorf("remainingPromptItems() = (%d, %d), want (2, 1)", changes, files)
+		t.Errorf("countPromptItems() = (%d, %d), want (2, 1)", changes, files)
 	}
 
-	changes, files = remainingPromptItems(groups, 1, len(groups[1].Diffs))
-	if changes != 0 || files != 0 {
-		t.Errorf("consumed group = (%d, %d), want (0, 0)", changes, files)
+	if got := buildPrompt(nil); got != "" {
+		t.Errorf("buildPrompt(nil) = %q, want empty", got)
 	}
 }
 
@@ -494,16 +493,47 @@ func TestBuildPrompt_HeaderExceedsLimit(t *testing.T) {
 	}
 }
 
-func TestBuildTruncatedPrompt_InputFits(t *testing.T) {
+func TestBuildPrompt_HeaderFitsAloneButOverflowsWithMarker(t *testing.T) {
+	// Header fits within maxPromptLen on its own, but leaves too little room
+	// for the truncation marker, and the subsequent diff overflows maxPromptLen.
 	groups := []diffyml.DiffGroup{{
-		FilePath: "small.yaml",
-		Diffs:    []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: 1}},
+		FilePath: strings.Repeat("x", maxPromptLen-len("File: \n")-10),
+		Diffs:    []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: strings.Repeat("v", 50)}},
 	}}
 
-	got := buildTruncatedPrompt(groups)
-	want := buildPrompt(groups)
-	if got != want {
-		t.Errorf("buildTruncatedPrompt() = %q, want %q", got, want)
+	got := buildPrompt(groups)
+	if len(got) > maxPromptLen {
+		t.Errorf("buildPrompt length = %d, want <= %d", len(got), maxPromptLen)
+	}
+	if strings.Contains(got, "File: ") {
+		t.Error("header that leaves no room for truncation marker should be rolled back")
+	}
+	if !strings.Contains(got, "1 more change across 1 file (truncated)") {
+		t.Errorf("expected exact truncation marker, got %q", got)
+	}
+}
+
+func TestBuildPrompt_DiffFitsAloneButOverflowsWithMarker(t *testing.T) {
+	// First diff fits in maxPromptLen on its own, but leaves too little space for
+	// the truncation marker; the second diff overflows maxPromptLen, triggering a
+	// rollback to before the first diff.
+	groups := []diffyml.DiffGroup{{
+		FilePath: "tight.yaml",
+		Diffs: []diffyml.Difference{
+			{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: strings.Repeat("v", maxPromptLen-60)},
+			{Path: diffyml.DiffPath{"b"}, Type: diffyml.DiffAdded, To: strings.Repeat("w", 100)},
+		},
+	}}
+
+	got := buildPrompt(groups)
+	if len(got) > maxPromptLen {
+		t.Errorf("buildPrompt length = %d, want <= %d", len(got), maxPromptLen)
+	}
+	if !strings.Contains(got, "File: tight.yaml") {
+		t.Errorf("expected file header retained, got %q", got)
+	}
+	if !strings.Contains(got, "2 more changes across 1 file (truncated)") {
+		t.Errorf("expected rollback to count both diffs as remaining, got %q", got)
 	}
 }
 

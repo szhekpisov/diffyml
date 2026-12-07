@@ -130,3 +130,22 @@ func TestCLIConfig_Usage_IncludesIgnoreApiVersion(t *testing.T) {
 		t.Error("expected usage output to contain --ignore-api-version flag")
 	}
 }
+
+func TestCLIConfig_Usage_IncludesAllFlagDocsAndSections(t *testing.T) {
+	cfg := NewCLIConfig()
+	usage := cfg.Usage()
+
+	for _, d := range FlagDocs() {
+		if !strings.Contains(usage, "--"+d.Long) {
+			t.Errorf("Usage() missing flag --%s from FlagDocs()", d.Long)
+		}
+		if d.Short != "" && !strings.Contains(usage, "-"+d.Short+",") {
+			t.Errorf("Usage() missing short flag -%s for --%s", d.Short, d.Long)
+		}
+	}
+	for _, want := range []string{"-V, --version", "Custom colors:", "Git integration:"} {
+		if !strings.Contains(usage, want) {
+			t.Errorf("Usage() missing expected section/entry %q", want)
+		}
+	}
+}

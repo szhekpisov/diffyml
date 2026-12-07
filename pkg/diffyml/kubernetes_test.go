@@ -799,7 +799,7 @@ spec:
 		DetectKubernetes: true,
 		IgnoreApiVersion: true,
 	}
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 
 	hasApiVersionDiff := false
 	hasReplicasDiff := false
@@ -835,7 +835,7 @@ func TestCompareK8sDocs_AgnosticDuplicates_ReportedAsAddedRemoved(t *testing.T) 
 		DetectKubernetes: true,
 		IgnoreApiVersion: true,
 	}
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 
 	hasAdded := false
 	for _, d := range diffs {
@@ -871,7 +871,7 @@ data:
 		DetectKubernetes: true,
 		DetectRenames:    true,
 	}
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 
 	// Should produce field-level diffs (rename matched), not bulk add/remove
 	hasNameChange := false
@@ -931,7 +931,7 @@ data:
 		DetectKubernetes: true,
 		DetectRenames:    true,
 	}
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 
 	// Renamed doc should have diffs with [1] prefix (toIdx)
 	hasNameChange := false
@@ -1375,7 +1375,7 @@ func TestCompareK8sDocs_IgnoreApiVersion_OrderChangeIdentifiers(t *testing.T) {
 		DetectKubernetes: true,
 		IgnoreApiVersion: true,
 	}
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 
 	// Find the order-change diff
 	var orderDiff *Difference
@@ -1419,7 +1419,7 @@ metadata:
 	toDocs := append(nodesFromYAMLT(t, svcDoc), nil)
 	opts := &Options{DetectKubernetes: true}
 
-	diffs := compareK8sDocs(fromDocs, toDocs, opts)
+	diffs := newDocComparator(opts, nil).compareK8sDocs(fromDocs, toDocs)
 	for _, d := range diffs {
 		if d.Type == DiffAdded || d.Type == DiffRemoved {
 			t.Errorf("unexpected diff for nil doc: %+v", d)
@@ -1564,14 +1564,10 @@ func TestMatchK8sDocuments_NilOptsDoesNotPanic(t *testing.T) {
 // IsSortedFunc check inspects randomly-ordered pairs and almost always
 // reports a false order change.
 func TestDetectK8sOrderChanges_PositionalMatchingStaysNil(t *testing.T) {
-	mkDoc := func(name string) map[string]any {
-		return map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata":   map[string]any{"name": name},
-		}
+	mkDoc := func(name string) *yaml.Node {
+		return nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n")
 	}
-	from := []any{mkDoc("a"), mkDoc("b"), mkDoc("c"), mkDoc("d")}
+	from := []*yaml.Node{mkDoc("a"), mkDoc("b"), mkDoc("c"), mkDoc("d")}
 	matched := map[int]int{0: 0, 1: 1, 2: 2, 3: 3}
 	for i := range 200 {
 		if diff := detectK8sOrderChanges(matched, from, false); diff != nil {
@@ -1587,15 +1583,11 @@ func TestDetectK8sOrderChanges_PositionalMatchingStaysNil(t *testing.T) {
 // re-sort, toOrder is rendered in fromIdx order and ends up identical to
 // fromOrder.
 func TestDetectK8sOrderChanges_ToOrderInToSideOrder(t *testing.T) {
-	mkDoc := func(name string) map[string]any {
-		return map[string]any{
-			"apiVersion": "v1",
-			"kind":       "ConfigMap",
-			"metadata":   map[string]any{"name": name},
-		}
+	mkDoc := func(name string) *yaml.Node {
+		return nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n")
 	}
 	// from = [a, b]; to = [b, a]  => matched = {0:1, 1:0}
-	from := []any{mkDoc("a"), mkDoc("b")}
+	from := []*yaml.Node{mkDoc("a"), mkDoc("b")}
 	matched := map[int]int{0: 1, 1: 0}
 
 	diff := detectK8sOrderChanges(matched, from, false)
@@ -1625,7 +1617,8 @@ func TestCompareMatchedK8sDocs_UseToIdxAffectsPath(t *testing.T) {
 	to := nodesFromYAMLT(t, mkDoc("other", "x")+"---\n"+mkDoc("cfg", "new"))
 	matched := map[int]int{0: 1}
 
-	diffs := compareMatchedK8sDocs(matched, from, to, materializeK8sDocs(from), materializeK8sDocs(to), &Options{DetectKubernetes: true}, true)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, true, comp.compareNodes)
 
 	var mod *Difference
 	for i := range diffs {
@@ -1659,7 +1652,8 @@ func TestCompareMatchedK8sDocs_PathPrefix_FromHasMore(t *testing.T) {
 	to := nodesFromYAMLT(t, mkDoc("cfg", "new"))
 	matched := map[int]int{0: 0}
 
-	diffs := compareMatchedK8sDocs(matched, from, to, materializeK8sDocs(from), materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.compareNodes)
 
 	var mod *Difference
 	for i := range diffs {
@@ -1688,7 +1682,8 @@ func TestCompareMatchedK8sDocs_PathPrefix_ToHasMore(t *testing.T) {
 	to := nodesFromYAMLT(t, mkDoc("cfg", "new")+"---\n"+mkDoc("extra", "x"))
 	matched := map[int]int{0: 0}
 
-	diffs := compareMatchedK8sDocs(matched, from, to, materializeK8sDocs(from), materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.compareNodes)
 
 	var mod *Difference
 	for i := range diffs {
@@ -1719,7 +1714,8 @@ func TestCompareMatchedK8sDocs_SetsDocFields(t *testing.T) {
 	to := nodesFromYAMLT(t, otherDoc+"---\n"+mkCfg("new"))
 	matched := map[int]int{1: 1}
 
-	diffs := compareMatchedK8sDocs(matched, from, to, materializeK8sDocs(from), materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.compareNodes)
 
 	var mod *Difference
 	for i := range diffs {
@@ -1755,7 +1751,7 @@ func TestCompareK8sDocs_OrderChange_FullIdentifiersWhenNotIgnoringApiVersion(t *
 	from := nodesFromYAMLT(t, mkDoc("a")+"---\n"+mkDoc("b"))
 	to := nodesFromYAMLT(t, mkDoc("b")+"---\n"+mkDoc("a"))
 
-	diffs := compareK8sDocs(from, to, &Options{DetectKubernetes: true})
+	diffs := newDocComparator(&Options{DetectKubernetes: true}, nil).compareK8sDocs(from, to)
 
 	var orderDiff *Difference
 	for i := range diffs {
@@ -1797,7 +1793,7 @@ data:
 	from := append([]*yaml.Node{nil}, realNodes...)
 	to := []*yaml.Node{}
 
-	diffs := compareK8sDocs(from, to, &Options{DetectKubernetes: true})
+	diffs := newDocComparator(&Options{DetectKubernetes: true}, nil).compareK8sDocs(from, to)
 
 	found := false
 	for _, d := range diffs {
@@ -1825,7 +1821,7 @@ data:
 	from := []*yaml.Node{}
 	to := append([]*yaml.Node{nil}, realNodes...)
 
-	diffs := compareK8sDocs(from, to, &Options{DetectKubernetes: true})
+	diffs := newDocComparator(&Options{DetectKubernetes: true}, nil).compareK8sDocs(from, to)
 
 	found := false
 	for _, d := range diffs {
@@ -1854,7 +1850,7 @@ data:
 `)
 	to := []*yaml.Node{}
 
-	diffs := compareK8sDocs(from, to, &Options{DetectKubernetes: true})
+	diffs := newDocComparator(&Options{DetectKubernetes: true}, nil).compareK8sDocs(from, to)
 
 	var rem *Difference
 	for i := range diffs {
@@ -1889,7 +1885,7 @@ data:
 `)
 	from := []*yaml.Node{}
 
-	diffs := compareK8sDocs(from, to, &Options{DetectKubernetes: true})
+	diffs := newDocComparator(&Options{DetectKubernetes: true}, nil).compareK8sDocs(from, to)
 
 	var add *Difference
 	for i := range diffs {
@@ -1906,5 +1902,76 @@ data:
 	}
 	if add.DocumentKind != "Secret" {
 		t.Errorf("DocumentKind = %q, want %q", add.DocumentKind, "Secret")
+	}
+}
+
+func TestK8sExtractFieldsNode_NonScalarNameMatchesAnyPath(t *testing.T) {
+	node := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name:\n    part: composite\n  namespace: default\n")
+	fNode, okNode := k8sExtractFieldsNode(node)
+	fAny, okAny := k8sExtractFields(nodeToInterface(node))
+	if !okNode || !okAny {
+		t.Fatalf("expected both extractors to succeed: okNode=%v okAny=%v", okNode, okAny)
+	}
+	if fNode != fAny {
+		t.Errorf("k8sExtractFieldsNode = %+v, want %+v", fNode, fAny)
+	}
+}
+
+func TestCompareMatchedK8sDocs_DeterministicOrder(t *testing.T) {
+	mkDoc := func(name, val string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + name + "\ndata:\n  k: " + val + "\n"
+	}
+	from := nodesFromYAMLT(t, mkDoc("a", "1")+"---\n"+mkDoc("b", "2")+"---\n"+mkDoc("c", "3")+"---\n"+mkDoc("d", "4"))
+	to := nodesFromYAMLT(t, mkDoc("a", "10")+"---\n"+mkDoc("b", "20")+"---\n"+mkDoc("c", "30")+"---\n"+mkDoc("d", "40"))
+	matched := map[int]int{0: 0, 1: 1, 2: 2, 3: 3}
+
+	for range 25 {
+		comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+		diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.compareNodes)
+		if len(diffs) != 4 {
+			t.Fatalf("expected 4 diffs, got %d", len(diffs))
+		}
+		for i, d := range diffs {
+			if d.DocumentIndex != i {
+				t.Fatalf("diffs[%d].DocumentIndex = %d, want deterministic sorted fromIdx order %d", i, d.DocumentIndex, i)
+			}
+		}
+	}
+}
+
+func TestK8sAliasBudgetExhaustionMidPipeline(t *testing.T) {
+	k8sAliasedA := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-a\ndata:\n  m: &m\n    x: 1\n  a: *m\n  b: *m\n")
+	k8sAliasedB := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-b\ndata:\n  m: &m\n    x: 2\n  a: *m\n  b: *m\n")
+	k8sMatchedA := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-same\ndata:\n  m: &m\n    x: 1\n  a: *m\n  b: *m\n")
+	k8sMatchedB := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-same\ndata:\n  m: &m\n    x: 2\n  a: *m\n  b: *m\n")
+
+	// Budget trips during matched K8s comparison
+	b1 := &aliasBudget{limit: 1}
+	if diffs := newDocComparator(&Options{DetectKubernetes: true}, b1).compareK8sDocs([]*yaml.Node{k8sMatchedA}, []*yaml.Node{k8sMatchedB}); len(diffs) != 0 || !b1.exceeded {
+		t.Errorf("expected nil diffs and exceeded=true on matched K8s comparison, got diffs=%+v exceeded=%v", diffs, b1.exceeded)
+	}
+
+	// Budget trips during rename detection inside compareK8sDocs
+	b2 := &aliasBudget{limit: 1}
+	if diffs := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: true}, b2).compareK8sDocs([]*yaml.Node{k8sAliasedA}, []*yaml.Node{k8sAliasedB}); len(diffs) != 0 || !b2.exceeded {
+		t.Errorf("expected nil diffs and exceeded=true during K8s rename detection, got diffs=%+v exceeded=%v", diffs, b2.exceeded)
+	}
+
+	// Budget trips during remainingTo materialization (unmatched added K8s doc)
+	b3 := &aliasBudget{limit: 1}
+	if diffs := newDocComparator(&Options{DetectKubernetes: true}, b3).compareK8sDocs(nil, []*yaml.Node{k8sAliasedA}); len(diffs) != 0 || !b3.exceeded {
+		t.Errorf("expected nil diffs and exceeded=true on remainingTo materialization, got diffs=%+v exceeded=%v", diffs, b3.exceeded)
+	}
+
+	// Inverse mode: budget trips during rename detection
+	b4 := &aliasBudget{limit: 1}
+	if diffs := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: true, Unchanged: true}, b4).collectUnchangedK8sDocs([]*yaml.Node{k8sAliasedA}, []*yaml.Node{k8sAliasedB}); len(diffs) != 0 || !b4.exceeded {
+		t.Errorf("expected nil diffs and exceeded=true during inverse K8s rename detection, got diffs=%+v exceeded=%v", diffs, b4.exceeded)
+	}
+
+	// Inverse mode: budget trips during matched K8s unchanged collection
+	b5 := &aliasBudget{limit: 1}
+	if diffs := newDocComparator(&Options{DetectKubernetes: true, Unchanged: true}, b5).collectUnchangedK8sDocs([]*yaml.Node{k8sMatchedA}, []*yaml.Node{k8sMatchedB}); len(diffs) != 0 || !b5.exceeded {
+		t.Errorf("expected nil diffs and exceeded=true during inverse matched K8s collection, got diffs=%+v exceeded=%v", diffs, b5.exceeded)
 	}
 }

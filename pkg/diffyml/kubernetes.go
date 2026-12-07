@@ -8,8 +8,10 @@ package diffyml
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -21,38 +23,24 @@ var k8sDocumentPath = DiffPath{"(document)"}
 // A Kubernetes resource must have apiVersion, kind, and metadata fields,
 // where metadata is a map containing at least a name field.
 func IsKubernetesResource(doc any) bool {
-	// Get map values from either OrderedMap or regular map
-	getVal := func(doc any, key string) (any, bool) {
-		switch m := doc.(type) {
-		case *OrderedMap:
-			val, ok := m.Values[key]
-			return val, ok
-		case map[string]any:
-			val, ok := m[key]
-			return val, ok
-		default:
-			return nil, false
-		}
-	}
-
 	// apiVersion and kind must be present as string values. A single type-
-	// assertion check covers both "missing key" (getVal returns nil) and
+	// assertion check covers both "missing key" (mapLookup returns nil) and
 	// "wrong type" — the redundant existence check was dead defensive code.
-	apiVersion, _ := getVal(doc, "apiVersion")
+	apiVersion, _ := mapLookup(doc, "apiVersion")
 	if _, ok := apiVersion.(string); !ok {
 		return false
 	}
-	kind, _ := getVal(doc, "kind")
+	kind, _ := mapLookup(doc, "kind")
 	if _, ok := kind.(string); !ok {
 		return false
 	}
 
-	// metadata may be any value — getVal(nil/non-map, …) returns (nil, false)
+	// metadata may be any value — mapLookup(nil/non-map, …) returns (nil, false)
 	// for name and generateName, so the guard below also catches missing
 	// metadata.
-	metadata, _ := getVal(doc, "metadata")
-	metaName, hasName := getVal(metadata, "name")
-	metaGenName, hasGenName := getVal(metadata, "generateName")
+	metadata, _ := mapLookup(doc, "metadata")
+	metaName, hasName := mapLookup(metadata, "name")
+	metaGenName, hasGenName := mapLookup(metadata, "generateName")
 	if (!hasName || metaName == nil) && (!hasGenName || metaGenName == nil) {
 		return false
 	}
@@ -62,14 +50,8 @@ func IsKubernetesResource(doc any) bool {
 
 // k8sGetVal extracts a value by key from an OrderedMap or map[string]any.
 func k8sGetVal(m any, key string) any {
-	switch v := m.(type) {
-	case *OrderedMap:
-		return v.Values[key]
-	case map[string]any:
-		return v[key]
-	default:
-		return nil
-	}
+	v, _ := mapLookup(m, key)
+	return v
 }
 
 // k8sResourceFields holds the extracted fields from a Kubernetes resource document.
@@ -113,16 +95,7 @@ func K8sResourceIdentifier(doc any, ignoreApiVersion bool) string {
 	if !ok {
 		return ""
 	}
-	if ignoreApiVersion {
-		if f.namespace != "" {
-			return fmt.Sprintf("%s:%s/%s", f.kind, f.namespace, f.name)
-		}
-		return fmt.Sprintf("%s:%s", f.kind, f.name)
-	}
-	if f.namespace != "" {
-		return fmt.Sprintf("%s:%s:%s/%s", f.apiVersion, f.kind, f.namespace, f.name)
-	}
-	return fmt.Sprintf("%s:%s:%s", f.apiVersion, f.kind, f.name)
+	return f.identifier(ignoreApiVersion)
 }
 
 // K8sResourceDisplayName returns a slash-separated display name for a Kubernetes resource.
@@ -144,6 +117,20 @@ func K8sResourceKind(doc any) string {
 	return f.kind
 }
 
+// identifier renders k8sResourceFields in the same format as K8sResourceIdentifier.
+func (f k8sResourceFields) identifier(ignoreApiVersion bool) string {
+	if ignoreApiVersion {
+		if f.namespace != "" {
+			return fmt.Sprintf("%s:%s/%s", f.kind, f.namespace, f.name)
+		}
+		return fmt.Sprintf("%s:%s", f.kind, f.name)
+	}
+	if f.namespace != "" {
+		return fmt.Sprintf("%s:%s:%s/%s", f.apiVersion, f.kind, f.namespace, f.name)
+	}
+	return fmt.Sprintf("%s:%s:%s", f.apiVersion, f.kind, f.name)
+}
+
 // displayName renders k8sResourceFields in the same format as K8sResourceDisplayName.
 func (f k8sResourceFields) displayName() string {
 	if f.namespace != "" {
@@ -152,25 +139,85 @@ func (f k8sResourceFields) displayName() string {
 	return fmt.Sprintf("%s/%s/%s", f.apiVersion, f.kind, f.name)
 }
 
+// k8sExtractFieldsNode extracts common fields from a K8s resource *yaml.Node
+// without materializing the document subtree. Matches k8sExtractFields
+// semantics: apiVersion and kind must resolve to string scalars, and metadata
+// must be a mapping containing a non-null name or generateName.
+func k8sExtractFieldsNode(n *yaml.Node) (k8sResourceFields, bool) {
+	n = resolveNode(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return k8sResourceFields{}, false
+	}
+	apiVersion, ok := stringScalarNodeValue(lookupMappingValueNode(n, "apiVersion"))
+	if !ok {
+		return k8sResourceFields{}, false
+	}
+	kind, ok := stringScalarNodeValue(lookupMappingValueNode(n, "kind"))
+	if !ok {
+		return k8sResourceFields{}, false
+	}
+	meta := resolveNode(lookupMappingValueNode(n, "metadata"))
+	if meta == nil || meta.Kind != yaml.MappingNode {
+		return k8sResourceFields{}, false
+	}
+	nameNode := lookupMappingValueNode(meta, "name")
+	if isNullNode(nameNode) {
+		nameNode = lookupMappingValueNode(meta, "generateName")
+		if isNullNode(nameNode) {
+			return k8sResourceFields{}, false
+		}
+	}
+	var ns string
+	if nsNode := lookupMappingValueNode(meta, "namespace"); !isNullNode(nsNode) {
+		ns = formatK8sFieldNode(nsNode)
+	}
+	return k8sResourceFields{
+		apiVersion: apiVersion,
+		kind:       kind,
+		name:       formatK8sFieldNode(nameNode),
+		namespace:  ns,
+	}, true
+}
+
+func isKubernetesResourceNode(n *yaml.Node) bool {
+	_, ok := k8sExtractFieldsNode(n)
+	return ok
+}
+
+func stringScalarNodeValue(n *yaml.Node) (string, bool) {
+	n = resolveNode(n)
+	if n == nil || n.Kind != yaml.ScalarNode {
+		return "", false
+	}
+	s, ok := resolveScalar(n).(string)
+	return s, ok
+}
+
+func formatK8sFieldNode(n *yaml.Node) string {
+	return sprintIdentifier(nodeToInterface(n))
+}
+
+// identifierFromMap extracts an identifier value from an *OrderedMap or
+// map[string]any, checking additionalIdentifiers first and then "name" and "id".
+func identifierFromMap(val any, additionalIdentifiers []string) any {
+	for _, field := range additionalIdentifiers {
+		if v, ok := mapLookup(val, field); ok {
+			return v
+		}
+	}
+	if name, ok := mapLookup(val, "name"); ok {
+		return name
+	}
+	if id, ok := mapLookup(val, "id"); ok {
+		return id
+	}
+	return nil
+}
+
 // IdentifierWithAdditional gets an identifier value from a map,
 // checking default fields (name, id) and any additional specified fields.
 func IdentifierWithAdditional(m map[string]any, additionalIdentifiers []string) any {
-	// Check additional identifiers first (they take priority)
-	for _, field := range additionalIdentifiers {
-		if val, ok := m[field]; ok {
-			return val
-		}
-	}
-
-	// Fall back to default fields
-	if name, ok := m["name"]; ok {
-		return name
-	}
-	if id, ok := m["id"]; ok {
-		return id
-	}
-
-	return nil
+	return identifierFromMap(m, additionalIdentifiers)
 }
 
 // CanMatchByIdentifierWithAdditional checks if list items can be matched by identifier,
@@ -178,47 +225,17 @@ func IdentifierWithAdditional(m map[string]any, additionalIdentifiers []string) 
 func CanMatchByIdentifierWithAdditional(list []any, additionalIdentifiers []string) bool {
 	hasIdentifier := false
 	for _, item := range list {
-		// Check for OrderedMap
-		if om, ok := item.(*OrderedMap); ok {
-			id := getIdentifierFromOrderedMap(om, additionalIdentifiers)
-			if isComparableIdentifier(id) {
-				hasIdentifier = true
-			}
-			continue
-		}
-
-		// Check for regular map
-		m, ok := item.(map[string]any)
-		if !ok {
+		switch item.(type) {
+		case *OrderedMap, map[string]any:
+		default:
 			// Not a map, can't match by identifier
 			return false
 		}
-		id := IdentifierWithAdditional(m, additionalIdentifiers)
-		if isComparableIdentifier(id) {
+		if isComparableIdentifier(identifierFromMap(item, additionalIdentifiers)) {
 			hasIdentifier = true
 		}
 	}
 	return hasIdentifier
-}
-
-// getIdentifierFromOrderedMap extracts identifier from OrderedMap
-func getIdentifierFromOrderedMap(om *OrderedMap, additionalIdentifiers []string) any {
-	// Check additional identifiers first (they take priority)
-	for _, field := range additionalIdentifiers {
-		if val, ok := om.Values[field]; ok {
-			return val
-		}
-	}
-
-	// Fall back to default fields
-	if name, ok := om.Values["name"]; ok {
-		return name
-	}
-	if id, ok := om.Values["id"]; ok {
-		return id
-	}
-
-	return nil
 }
 
 // isComparableIdentifier returns true when a value can be safely used as a Go map key.
@@ -229,50 +246,27 @@ func isComparableIdentifier(id any) bool {
 	return reflect.TypeOf(id).Comparable()
 }
 
-// k8sDocs is the parallel ([]any) view of a []*yaml.Node slice, used by the
-// K8s match/rename path so the per-doc nodeToInterface materialization happens
-// at most once even when matchK8sDocuments and detectRenames both run.
-func materializeK8sDocs(nodes []*yaml.Node) []any {
-	return materializeK8sDocsWithBudget(nodes, newAliasBudget(nodes))
-}
-
-func materializeK8sDocsWithBudget(nodes []*yaml.Node, budget *aliasBudget) []any {
-	docs := make([]any, len(nodes))
-	for i, n := range nodes {
-		docs[i] = nodeToInterfaceWithBudget(n, budget)
-	}
-	return docs
-}
-
 // matchK8sDocuments matches Kubernetes documents from two slices by their
-// identifiers. Operates on parsed node trees; the parallel materialized any
-// view is built once internally for K8sResourceIdentifier lookups.
+// identifiers directly on parsed *yaml.Node trees.
 func matchK8sDocuments(from, to []*yaml.Node, opts *Options) (matched map[int]int, unmatchedFrom, unmatchedTo []int) {
-	fromDocs := materializeK8sDocs(from)
-	toDocs := materializeK8sDocs(to)
-	return matchK8sDocsValues(fromDocs, toDocs, opts)
-}
-
-// matchK8sDocsValues is the inner implementation used by both
-// matchK8sDocuments and compareK8sDocs (which already has the cached any view).
-func matchK8sDocsValues(fromDocs, toDocs []any, opts *Options) (matched map[int]int, unmatchedFrom, unmatchedTo []int) {
 	matched = make(map[int]int)
 	ignoreApiVersion := opts != nil && opts.IgnoreApiVersion
 
 	toIndex := make(map[string]int)
-	toMatched := make([]bool, len(toDocs))
-	for i, doc := range toDocs {
-		if id := K8sResourceIdentifier(doc, ignoreApiVersion); id != "" {
+	toMatched := make([]bool, len(to))
+	for i, doc := range to {
+		if f, ok := k8sExtractFieldsNode(doc); ok {
+			id := f.identifier(ignoreApiVersion)
 			if _, exists := toIndex[id]; !exists {
 				toIndex[id] = i
 			}
 		}
 	}
 
-	for i, doc := range fromDocs {
-		id := K8sResourceIdentifier(doc, ignoreApiVersion)
-		if id != "" {
-			if toIdx, ok := toIndex[id]; ok {
+	for i, doc := range from {
+		if f, ok := k8sExtractFieldsNode(doc); ok {
+			id := f.identifier(ignoreApiVersion)
+			if toIdx, found := toIndex[id]; found {
 				matched[i] = toIdx
 				toMatched[toIdx] = true
 				continue
@@ -281,7 +275,7 @@ func matchK8sDocsValues(fromDocs, toDocs []any, opts *Options) (matched map[int]
 		unmatchedFrom = append(unmatchedFrom, i)
 	}
 
-	for i := range toDocs {
+	for i := range to {
 		if !toMatched[i] {
 			unmatchedTo = append(unmatchedTo, i)
 		}
@@ -291,10 +285,9 @@ func matchK8sDocsValues(fromDocs, toDocs []any, opts *Options) (matched map[int]
 }
 
 // detectK8sOrderChanges detects document order changes among matched K8s
-// documents. Operates on the already-materialized fromDocs any view; matched
-// pairs share an identifier by definition, so we never need the to-side view
-// for identifier rendering.
-func detectK8sOrderChanges(matched map[int]int, from []any, ignoreApiVersion bool) *Difference {
+// documents directly on *yaml.Node trees. Matched pairs share an identifier by
+// definition, so only the from-side nodes are needed for identifier rendering.
+func detectK8sOrderChanges(matched map[int]int, from []*yaml.Node, ignoreApiVersion bool) *Difference {
 	// No early-return for len(matched) < 2: the loop builds an empty/singleton
 	// pairs slice, IsSortedFunc is trivially true, orderChanged stays false,
 	// and the function returns nil naturally.
@@ -312,16 +305,17 @@ func detectK8sOrderChanges(matched map[int]int, from []any, ignoreApiVersion boo
 	// fromOrder: identifiers in from-document source order.
 	fromOrder := make([]any, len(pairs))
 	for i, p := range pairs {
-		fromOrder[i] = K8sResourceIdentifier(from[p.fromIdx], ignoreApiVersion)
+		f, _ := k8sExtractFieldsNode(from[p.fromIdx])
+		fromOrder[i] = f.identifier(ignoreApiVersion)
 	}
 	// toOrder: same identifiers, re-sorted by their to-side position. Pulling
 	// from `from[p.fromIdx]` (not `to[p.toIdx]`) is intentional: matched pairs
-	// share an identifier under K8sResourceIdentifier, and using `from`
-	// avoids requiring the to-side any view in this helper.
+	// share an identifier under K8sResourceIdentifier, so only `from` is needed.
 	slices.SortFunc(pairs, func(a, b idxPair) int { return cmp.Compare(a.toIdx, b.toIdx) })
 	toOrder := make([]any, len(pairs))
 	for i, p := range pairs {
-		toOrder[i] = K8sResourceIdentifier(from[p.fromIdx], ignoreApiVersion)
+		f, _ := k8sExtractFieldsNode(from[p.fromIdx])
+		toOrder[i] = f.identifier(ignoreApiVersion)
 	}
 
 	// DocumentName is intentionally empty: order-change diffs span the entire
@@ -334,20 +328,28 @@ func detectK8sOrderChanges(matched map[int]int, from []any, ignoreApiVersion boo
 	}
 }
 
-// compareMatchedK8sDocs compares matched (and rename-matched) K8s document
-// pairs. Takes both the node slices (for descent into the comparator) and the
-// cached any view (for K8s metadata extraction).
-func compareMatchedK8sDocs(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool) []Difference {
-	return compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, useToIdx, defaultNodeCycleSet())
+// k8sDocMetadata extracts the display name and kind for a Kubernetes resource
+// node, returning empty strings for non-K8s documents.
+func k8sDocMetadata(n *yaml.Node) (docName, docKind string) {
+	if f, ok := k8sExtractFieldsNode(n); ok {
+		return f.displayName(), f.kind
+	}
+	return "", ""
 }
 
-func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, useToIdx bool, cycles *nodeCycleSet) []Difference {
+// walkMatchedK8sDocs invokes walk on each matched (or rename-matched) K8s
+// document pair in deterministic fromIdx order, building the multi-document
+// [docIdx] prefix and stamping DocumentIndex/DocumentName/DocumentKind.
+// useToIdx selects the to-side document index for rename-matched pairs.
+func (c *docComparator) walkMatchedK8sDocs(
+	matched map[int]int,
+	fromNodes, toNodes []*yaml.Node,
+	useToIdx bool,
+	walk func(DiffPath, *yaml.Node, *yaml.Node) []Difference,
+) []Difference {
 	var diffs []Difference
-	for fromIdx, toIdx := range matched {
-		fromN := fromNodes[fromIdx]
-		toN := toNodes[toIdx]
-		toDoc := toDocs[toIdx]
-
+	for _, fromIdx := range slices.Sorted(maps.Keys(matched)) {
+		toIdx := matched[fromIdx]
 		docIdx := fromIdx
 		if useToIdx {
 			docIdx = toIdx
@@ -355,15 +357,11 @@ func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*
 
 		var pathPrefix DiffPath
 		if len(fromNodes) > 1 || len(toNodes) > 1 {
-			pathPrefix = DiffPath{fmt.Sprintf("[%d]", docIdx)}
+			pathPrefix = DiffPath{"[" + strconv.Itoa(docIdx) + "]"}
 		}
 
-		nodeDiffs := compareNodesWithCycles(pathPrefix, fromN, toN, opts, cycles)
-		var docName, docKind string
-		if f, ok := k8sExtractFields(toDoc); ok {
-			docName = f.displayName()
-			docKind = f.kind
-		}
+		nodeDiffs := walk(pathPrefix, fromNodes[fromIdx], toNodes[toIdx])
+		docName, docKind := k8sDocMetadata(toNodes[toIdx])
 		for i := range nodeDiffs {
 			nodeDiffs[i].DocumentIndex = docIdx
 			nodeDiffs[i].DocumentName = docName
@@ -375,51 +373,48 @@ func compareMatchedK8sDocsWithCycles(matched map[int]int, fromNodes, toNodes []*
 }
 
 // compareK8sDocs compares Kubernetes document node trees by matching them on
-// their resource identifier. Materializes the any view itself; prefer
-// compareK8sDocsCached when the caller already has the materialized slices.
-func compareK8sDocs(fromNodes, toNodes []*yaml.Node, opts *Options) []Difference {
-	return compareK8sDocsCached(fromNodes, toNodes, materializeK8sDocs(fromNodes), materializeK8sDocs(toNodes), opts, defaultNodeCycleSet())
-}
-
-// compareK8sDocsCached is the cached-view variant of compareK8sDocs. It takes
-// the pre-materialized any slices produced by detectK8sDocsCached so the
-// detect-and-compare path walks each node exactly once.
-func compareK8sDocsCached(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []any, opts *Options, cycles *nodeCycleSet) []Difference {
+// their resource identifier (and optional rename detection).
+func (c *docComparator) compareK8sDocs(fromNodes, toNodes []*yaml.Node) []Difference {
 	var diffs []Difference
 
-	matched, unmatchedFrom, unmatchedTo := matchK8sDocsValues(fromDocs, toDocs, opts)
-	// opts is guaranteed non-nil by the caller (compareDocs gates on opts != nil),
-	// and we dereference opts.IgnoreOrderChanges immediately below.
-	ignoreApiVersion := opts.IgnoreApiVersion
+	matched, unmatchedFrom, unmatchedTo := matchK8sDocuments(fromNodes, toNodes, c.opts)
 
-	if !opts.IgnoreOrderChanges {
-		if orderDiff := detectK8sOrderChanges(matched, fromDocs, ignoreApiVersion); orderDiff != nil {
+	if !c.opts.IgnoreOrderChanges {
+		if orderDiff := detectK8sOrderChanges(matched, fromNodes, c.opts.IgnoreApiVersion); orderDiff != nil {
 			diffs = append(diffs, *orderDiff)
 		}
 	}
 
-	diffs = append(diffs, compareMatchedK8sDocsWithCycles(matched, fromNodes, toNodes, fromDocs, toDocs, opts, false, cycles)...)
+	diffs = append(diffs, c.walkMatchedK8sDocs(matched, fromNodes, toNodes, false, c.compareNodes)...)
+	// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; subsequent budget checks return nil either way"
+	if c.cycles.budget.exceeded {
+		return nil
+	}
 
-	// Rename detection consumes the any view (similarity scoring serializes
-	// each unmatched doc back to YAML bytes).
-	renameMatched, remainingFrom, remainingTo := detectRenames(fromDocs, toDocs, unmatchedFrom, unmatchedTo, opts)
+	renameMatched, remainingFrom, remainingTo := detectRenames(fromNodes, toNodes, unmatchedFrom, unmatchedTo, c.opts, c.cycles.budget)
+	// gomutants:disable-next-line BRANCH_IF reason="early-exit optimization; the post-renameMatched budget check returns nil either way"
+	if c.cycles.budget.exceeded {
+		return nil
+	}
 
-	diffs = append(diffs, compareMatchedK8sDocsWithCycles(renameMatched, fromNodes, toNodes, fromDocs, toDocs, opts, true, cycles)...)
+	diffs = append(diffs, c.walkMatchedK8sDocs(renameMatched, fromNodes, toNodes, true, c.compareNodes)...)
+	if c.cycles.budget.exceeded {
+		return nil
+	}
 
 	for _, fromIdx := range remainingFrom {
-		if fromDocs[fromIdx] == nil {
+		if isNullNode(fromNodes[fromIdx]) {
 			continue
 		}
-		pathPrefix := DiffPath{fmt.Sprintf("[%d]", fromIdx)}
-		var docName, docKind string
-		if f, ok := k8sExtractFields(fromDocs[fromIdx]); ok {
-			docName = f.displayName()
-			docKind = f.kind
+		fromVal := nodeToInterfaceWithBudget(fromNodes[fromIdx], c.cycles.budget)
+		if c.cycles.budget.exceeded {
+			return nil
 		}
+		docName, docKind := k8sDocMetadata(fromNodes[fromIdx])
 		diffs = append(diffs, Difference{
-			Path:          pathPrefix,
+			Path:          DiffPath{"[" + strconv.Itoa(fromIdx) + "]"},
 			Type:          DiffRemoved,
-			From:          fromDocs[fromIdx],
+			From:          fromVal,
 			To:            nil,
 			DocumentIndex: fromIdx,
 			DocumentName:  docName,
@@ -428,20 +423,19 @@ func compareK8sDocsCached(fromNodes, toNodes []*yaml.Node, fromDocs, toDocs []an
 	}
 
 	for _, toIdx := range remainingTo {
-		if toDocs[toIdx] == nil {
+		if isNullNode(toNodes[toIdx]) {
 			continue
 		}
-		pathPrefix := DiffPath{fmt.Sprintf("[%d]", toIdx)}
-		var docName, docKind string
-		if f, ok := k8sExtractFields(toDocs[toIdx]); ok {
-			docName = f.displayName()
-			docKind = f.kind
+		toVal := nodeToInterfaceWithBudget(toNodes[toIdx], c.cycles.budget)
+		if c.cycles.budget.exceeded {
+			return nil
 		}
+		docName, docKind := k8sDocMetadata(toNodes[toIdx])
 		diffs = append(diffs, Difference{
-			Path:          pathPrefix,
+			Path:          DiffPath{"[" + strconv.Itoa(toIdx) + "]"},
 			Type:          DiffAdded,
 			From:          nil,
-			To:            toDocs[toIdx],
+			To:            toVal,
 			DocumentIndex: toIdx,
 			DocumentName:  docName,
 			DocumentKind:  docKind,

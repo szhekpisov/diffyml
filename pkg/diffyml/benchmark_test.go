@@ -185,36 +185,10 @@ func generateK8sMultiDocModified(n int) []byte {
 	return []byte(b.String())
 }
 
-// buildOrderedMap creates a flat OrderedMap with n keys.
-func buildOrderedMap(n int) *OrderedMap {
-	om := NewOrderedMap()
-	for i := 0; i < n; i++ {
-		key := fmt.Sprintf("key-%04d", i)
-		om.Keys = append(om.Keys, key)
-		om.Values[key] = fmt.Sprintf("value-%d", i)
-	}
-	return om
-}
-
-// buildOrderedMapModified creates a modified variant (every 5th key changed).
-func buildOrderedMapModified(n int) *OrderedMap {
-	om := NewOrderedMap()
-	for i := 0; i < n; i++ {
-		key := fmt.Sprintf("key-%04d", i)
-		om.Keys = append(om.Keys, key)
-		if i%5 == 0 {
-			om.Values[key] = fmt.Sprintf("modified-value-%d", i)
-		} else {
-			om.Values[key] = fmt.Sprintf("value-%d", i)
-		}
-	}
-	return om
-}
-
 // --- node-pipeline benchmark builders ---
 
-// buildMappingNode produces a flat MappingNode with n keys, mirroring
-// buildOrderedMap for the node-pipeline comparator benchmarks.
+// buildMappingNode produces a flat MappingNode with n keys for the node-pipeline
+// comparator benchmarks.
 func buildMappingNode(n int) *yaml.Node {
 	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	m.Content = make([]*yaml.Node, 0, 2*n)
@@ -307,19 +281,26 @@ func buildScalarSequenceNode(n int) *yaml.Node {
 	return s
 }
 
-// buildNestedMap builds a deeply nested OrderedMap for deepEqual benchmarks.
-func buildNestedMap(depth int) *OrderedMap {
+// buildNestedMappingNode builds a deeply nested MappingNode for deepEqualNodes benchmarks.
+func buildNestedMappingNode(depth int) *yaml.Node {
 	if depth == 0 {
-		om := NewOrderedMap()
-		om.Keys = append(om.Keys, "leaf")
-		om.Values["leaf"] = "value"
-		return om
+		return &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "leaf"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "value"},
+			},
+		}
 	}
-	om := NewOrderedMap()
-	key := fmt.Sprintf("level-%d", depth)
-	om.Keys = append(om.Keys, key)
-	om.Values[key] = buildNestedMap(depth - 1)
-	return om
+	return &yaml.Node{
+		Kind: yaml.MappingNode,
+		Tag:  "!!map",
+		Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("level-%d", depth)},
+			buildNestedMappingNode(depth - 1),
+		},
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -472,7 +453,7 @@ func BenchmarkCompareMappingNodes(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				compareMappingNodes(DiffPath{"root"}, from, to, &Options{})
+				newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{"root"}, from, to, false)
 			}
 		})
 	}
@@ -492,7 +473,7 @@ func BenchmarkCompareSequences_ByIdentifier(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				compareSequenceNodesByIdentifier(DiffPath{"services"}, from, to, &Options{})
+				newDocComparator(&Options{}, nil).compareSequenceNodesByIdentifier(DiffPath{"services"}, from, to)
 			}
 		})
 	}
@@ -508,7 +489,7 @@ func BenchmarkCompareSequences_Unordered(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				compareSequenceNodesUnordered(DiffPath{"items"}, from, to, &Options{})
+				newDocComparator(&Options{}, nil).compareSequenceNodesUnordered(DiffPath{"items"}, from, to)
 			}
 		})
 	}
@@ -542,33 +523,33 @@ func BenchmarkCompare_K8sMultiDoc(b *testing.B) {
 // Benchmarks: Deep equality
 // ---------------------------------------------------------------------------
 
-func BenchmarkDeepEqual(b *testing.B) {
+func BenchmarkDeepEqualNodes(b *testing.B) {
 	b.Run("Identical", func(b *testing.B) {
-		om := buildOrderedMap(50)
+		n := buildMappingNode(50)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			deepEqual(om, om, &Options{})
+			deepEqualNodes(n, n, &Options{})
 		}
 	})
 
 	b.Run("Different", func(b *testing.B) {
-		om1 := buildOrderedMap(50)
-		om2 := buildOrderedMapModified(50)
+		n1 := buildMappingNode(50)
+		n2 := buildMappingNodeModified(50)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			deepEqual(om1, om2, &Options{})
+			deepEqualNodes(n1, n2, &Options{})
 		}
 	})
 
 	b.Run("Nested", func(b *testing.B) {
-		nested1 := buildNestedMap(20)
-		nested2 := buildNestedMap(20)
+		nested1 := buildNestedMappingNode(20)
+		nested2 := buildNestedMappingNode(20)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			deepEqual(nested1, nested2, &Options{})
+			deepEqualNodes(nested1, nested2, &Options{})
 		}
 	})
 }
@@ -596,7 +577,7 @@ func BenchmarkExtractPathOrder(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				extractPathOrder(nodes, nodes, nil)
+				extractPathOrder(nodes, nodes, nil, nil, newAliasBudget(nodes, nodes))
 			}
 		})
 	}

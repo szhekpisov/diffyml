@@ -379,23 +379,6 @@ func TestMaskValueRecursive_DoesNotMutateInput(t *testing.T) {
 	}
 }
 
-func TestPathWithoutDocIndex(t *testing.T) {
-	cases := []struct {
-		in   DiffPath
-		want string
-	}{
-		{DiffPath{"data", "x"}, "data.x"},
-		{DiffPath{"[0]", "data", "x"}, "data.x"},
-		{DiffPath{"[0]"}, ""},
-		{DiffPath{}, ""},
-	}
-	for _, c := range cases {
-		if got := pathWithoutDocIndex(c.in); got != c.want {
-			t.Errorf("pathWithoutDocIndex(%v) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
 func TestFirstFieldAfterDocIndex(t *testing.T) {
 	cases := []struct {
 		in     DiffPath

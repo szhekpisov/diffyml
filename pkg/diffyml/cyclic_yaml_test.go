@@ -192,11 +192,11 @@ func TestCompare_CyclicMapping_ModifiedValue(t *testing.T) {
 		t.Errorf("unexpected diff: %+v", diffs[0])
 	}
 
-	// Direct exercise of the package-internal compareMappingNodes wrapper with a
-	// non-empty diff result (pins RETURN_ZERO mutation on the wrapper).
+	// Direct exercise of the package-internal compareMappingNodes method with a
+	// non-empty diff result.
 	fromMap := resolveNode(nodeFromYAML(t, string(from))).Content[1]
 	toMap := resolveNode(nodeFromYAML(t, string(to))).Content[1]
-	directDiffs := compareMappingNodes(DiffPath{"a"}, fromMap, toMap, &Options{})
+	directDiffs := newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{"a"}, fromMap, toMap, false)
 	if len(directDiffs) != 1 || directDiffs[0].Path.String() != "a.c" {
 		t.Fatalf("expected 1 diff from compareMappingNodes at a.c, got %+v", directDiffs)
 	}
@@ -316,12 +316,11 @@ func TestCompare_CyclicSequence(t *testing.T) {
 		})
 	}
 
-	// Direct exercise of the package-internal unordered wrapper (pins
-	// RETURN_ZERO mutation on the wrapper).
+	// Direct exercise of the package-internal unordered comparison method.
 	t.Run("unordered-wrapper", func(t *testing.T) {
 		fromSeq := resolveNode(nodeFromYAML(t, "a:\n  - 1\n  - 2\n")).Content[1]
 		toSeq := resolveNode(nodeFromYAML(t, "a:\n  - 2\n  - 3\n")).Content[1]
-		modDiffs := compareSequenceNodesUnordered(DiffPath{"a"}, fromSeq, toSeq, &Options{})
+		modDiffs := newDocComparator(&Options{}, nil).compareSequenceNodesUnordered(DiffPath{"a"}, fromSeq, toSeq)
 		if len(modDiffs) != 1 || modDiffs[0].Type != DiffModified || modDiffs[0].Path.String() != "a.0" || modDiffs[0].From != 1 || modDiffs[0].To != 3 {
 			t.Fatalf("expected 1 DiffModified at a.0 from compareSequenceNodesUnordered, got %+v", modDiffs)
 		}
@@ -785,7 +784,8 @@ func TestCompare_LargeValidAliasFilesSucceed(t *testing.T) {
 	t.Run("10001-container-aliases-succeed", func(t *testing.T) {
 		from := buildContainerAliasedMapping(10_001, "a", true)
 		to := buildContainerAliasedMapping(10_001, "b", false)
-		diffs, err := compareDocs([]*yaml.Node{from}, []*yaml.Node{to}, &Options{})
+		fromDocs, toDocs := []*yaml.Node{from}, []*yaml.Node{to}
+		diffs, err := newDocComparator(&Options{}, newAliasBudget(fromDocs, toDocs)).compareDocs(fromDocs, toDocs)
 		if err != nil {
 			t.Fatalf("expected 10,001 valid container aliases to succeed, got %v", err)
 		}
@@ -842,11 +842,11 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 		to := nodeFromYAML(t, "a: 2\n")
 		exceeded := &aliasBudget{limit: 1, used: 1, exceeded: true}
 
-		if diffs := compareNodesWithCycles(DiffPath{}, from, to, &Options{}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
-			t.Errorf("expected nil from compareNodesWithCycles on exceeded budget, got %+v", diffs)
+		if diffs := newDocComparator(&Options{}, exceeded).compareNodes(DiffPath{}, from, to); len(diffs) != 0 {
+			t.Errorf("expected nil from compareNodes on exceeded budget, got %+v", diffs)
 		}
-		if diffs := collectUnchangedWithCycles(DiffPath{}, from, from, &Options{Unchanged: true}, false, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
-			t.Errorf("expected nil from collectUnchangedWithCycles on exceeded budget, got %+v", diffs)
+		if diffs := newDocComparator(&Options{Unchanged: true}, exceeded).collectUnchanged(DiffPath{}, from, from, false); len(diffs) != 0 {
+			t.Errorf("expected nil from collectUnchanged on exceeded budget, got %+v", diffs)
 		}
 		if got := nodeToInterfaceWithBudget(from, exceeded); got != nil {
 			t.Errorf("expected nil from nodeToInterfaceWithBudget on exceeded budget, got %v", got)
@@ -855,32 +855,32 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 		// K8s docs whose materialization exceeds the shared budget must short-circuit.
 		k8sA := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\ndata:\n  x: 1\n")
 		k8sB := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\ndata:\n  x: 2\n")
-		if diffs := compareDocsWithCycles([]*yaml.Node{k8sA}, []*yaml.Node{k8sB}, &Options{DetectKubernetes: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
-			t.Errorf("expected nil from compareDocsWithCycles on exceeded K8s budget, got %+v", diffs)
+		if diffs, err := newDocComparator(&Options{DetectKubernetes: true}, exceeded).compareDocs([]*yaml.Node{k8sA}, []*yaml.Node{k8sB}); len(diffs) != 0 || !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Errorf("expected ErrAliasExpansionLimit from compareDocs on exceeded K8s budget, got diffs=%+v err=%v", diffs, err)
 		}
-		if diffs := compareDocsWithCycles([]*yaml.Node{k8sA}, nil, &Options{DetectKubernetes: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
-			t.Errorf("expected nil from compareDocsWithCycles (unmatched K8s doc) on exceeded budget, got %+v", diffs)
+		if diffs, err := newDocComparator(&Options{DetectKubernetes: true}, exceeded).compareDocs([]*yaml.Node{k8sA}, nil); len(diffs) != 0 || !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Errorf("expected ErrAliasExpansionLimit from compareDocs (unmatched K8s doc) on exceeded budget, got diffs=%+v err=%v", diffs, err)
 		}
 		// Partial materialization of an unmatched K8s doc that trips the budget
-		// mid-doc yields a non-nil fromDocs[0]; compareDocsWithCycles must still
-		// short-circuit before compareK8sDocsCached emits DiffRemoved.
+		// mid-doc yields a non-nil fromDocs[0]; compareDocs must still
+		// short-circuit before emitting DiffRemoved.
 		k8sAliased := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\ndata:\n  m: &m\n    x: 1\n  a: *m\n  b: *m\n")
 		k8sBudget := &aliasBudget{limit: 1}
-		if diffs := compareDocsWithCycles([]*yaml.Node{k8sAliased}, nil, &Options{DetectKubernetes: true}, &nodeCycleSet{budget: k8sBudget}); len(diffs) != 0 || !k8sBudget.exceeded {
-			t.Errorf("expected nil diffs and exceeded=true on partial K8s materialization, got diffs=%+v exceeded=%v", diffs, k8sBudget.exceeded)
+		if diffs, err := newDocComparator(&Options{DetectKubernetes: true}, k8sBudget).compareDocs([]*yaml.Node{k8sAliased}, nil); len(diffs) != 0 || !k8sBudget.exceeded || !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Errorf("expected ErrAliasExpansionLimit on partial K8s materialization, got diffs=%+v exceeded=%v err=%v", diffs, k8sBudget.exceeded, err)
 		}
-		if diffs := collectUnchangedDocsWithCycles([]*yaml.Node{k8sA}, []*yaml.Node{k8sA}, &Options{DetectKubernetes: true, Unchanged: true}, &nodeCycleSet{budget: exceeded}); len(diffs) != 0 {
-			t.Errorf("expected nil from collectUnchangedDocsWithCycles on exceeded K8s budget, got %+v", diffs)
+		if diffs, err := newDocComparator(&Options{DetectKubernetes: true, Unchanged: true}, exceeded).collectUnchangedDocs([]*yaml.Node{k8sA}, []*yaml.Node{k8sA}); len(diffs) != 0 || !errors.Is(err, ErrAliasExpansionLimit) {
+			t.Errorf("expected ErrAliasExpansionLimit from collectUnchangedDocs on exceeded K8s budget, got diffs=%+v err=%v", diffs, err)
 		}
 	})
 
-	t.Run("compareDocsWithBudget-asymmetric-container-alias-cap", func(t *testing.T) {
+	t.Run("compareDocs-asymmetric-container-alias-cap", func(t *testing.T) {
 		fromOver := buildContainerAliasedMapping(3, "a", true)
 		toPlain := buildContainerAliasedMapping(3, "b", false)
-		if _, err := compareDocsWithBudget([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}, &Options{}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+		if _, err := newDocComparator(&Options{}, &aliasBudget{limit: 2}).compareDocs([]*yaml.Node{fromOver}, []*yaml.Node{toPlain}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit (from aliased), got %v", err)
 		}
-		if _, err := compareDocsWithBudget([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}, &Options{}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+		if _, err := newDocComparator(&Options{}, &aliasBudget{limit: 2}).compareDocs([]*yaml.Node{toPlain}, []*yaml.Node{fromOver}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit (to aliased), got %v", err)
 		}
 
@@ -895,10 +895,10 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "diff"},
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "2"},
 		)
-		if _, err := collectUnchangedDocsWithBudget([]*yaml.Node{fromSame}, []*yaml.Node{toSame}, &Options{Unchanged: true}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+		if _, err := newDocComparator(&Options{Unchanged: true}, &aliasBudget{limit: 2}).collectUnchangedDocs([]*yaml.Node{fromSame}, []*yaml.Node{toSame}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit (inverse, from aliased), got %v", err)
 		}
-		if _, err := collectUnchangedDocsWithBudget([]*yaml.Node{toSame}, []*yaml.Node{fromSame}, &Options{Unchanged: true}, &aliasBudget{limit: 2}); !errors.Is(err, ErrAliasExpansionLimit) {
+		if _, err := newDocComparator(&Options{Unchanged: true}, &aliasBudget{limit: 2}).collectUnchangedDocs([]*yaml.Node{toSame}, []*yaml.Node{fromSame}); !errors.Is(err, ErrAliasExpansionLimit) {
 			t.Fatalf("expected ErrAliasExpansionLimit (inverse, to aliased), got %v", err)
 		}
 	})
@@ -1011,7 +1011,7 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 		plainFrom := nodeFromYAML(t, "a:\n  b:\n    c: 1\n")
 		plainTo := nodeFromYAML(t, "a:\n  b:\n    c: 2\n")
 		zeroBudget := &aliasBudget{limit: 0}
-		diffs, err := compareDocsWithBudget([]*yaml.Node{plainFrom}, []*yaml.Node{plainTo}, &Options{}, zeroBudget)
+		diffs, err := newDocComparator(&Options{}, zeroBudget).compareDocs([]*yaml.Node{plainFrom}, []*yaml.Node{plainTo})
 		if err != nil || len(diffs) != 1 || zeroBudget.used != 0 {
 			t.Fatalf("non-aliased comparison should succeed with 0 budget used: diffs=%+v err=%v used=%d", diffs, err, zeroBudget.used)
 		}
@@ -1025,7 +1025,7 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 			t.Fatalf("expected enter(viaAlias=true) to refuse on limit=0: entered=%v active=%d", entered, len(cs.active))
 		}
 		aliasM1 := &yaml.Node{Kind: yaml.AliasNode, Alias: m1}
-		if got := compareNodesWithCycles(DiffPath{"x"}, aliasM1, m2, &Options{}, &nodeCycleSet{budget: &aliasBudget{limit: 0}}); len(got) != 0 {
+		if got := newDocComparator(&Options{}, &aliasBudget{limit: 0}).compareNodes(DiffPath{"x"}, aliasM1, m2); len(got) != 0 {
 			t.Fatalf("expected 0 diffs when viaAlias hits limit=0, got %+v", got)
 		}
 
@@ -1036,20 +1036,21 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 		nestedDoc := nodeFromYAML(t, "base: &a\n  child:\n    x: 1\nr0: *a\nr1: *a\nr2: *a\n")
 		nestedDocCopy := nodeFromYAML(t, "base: &a\n  child:\n    x: 1\nr0: *a\nr1: *a\nr2: *a\n")
 		tight := &aliasBudget{limit: 1}
-		diffs, err = compareDocsWithBudget([]*yaml.Node{nestedDoc}, []*yaml.Node{nestedDocCopy}, &Options{}, tight)
+		diffs, err = newDocComparator(&Options{}, tight).compareDocs([]*yaml.Node{nestedDoc}, []*yaml.Node{nestedDocCopy})
 		if err != nil || len(diffs) != 0 || tight.used != 0 {
 			t.Fatalf("nested equal container should be memoized and consume 0 budget: diffs=%+v err=%v used=%d", diffs, err, tight.used)
 		}
 	})
 
-	t.Run("unordered-fast-path-alias-detection-and-removed-added-values", func(t *testing.T) {
-		// Direct pins for nodeHasAlias / indexedNodesHaveAlias / matchUnorderedIndices.
+	t.Run("unordered-matching-and-removed-added-values", func(t *testing.T) {
+		// Direct pins for nodeHasAlias / matchUnorderedIndices.
 		plainSeq := resolveNode(nodeFromYAML(t, "- a: 1\n- b: 2\n"))
-		if nodeHasAlias(plainSeq) || indexedNodesHaveAlias(plainSeq.Content, []int{0, 1}) {
+		if nodeHasAlias(plainSeq) {
 			t.Fatalf("expected plain sequence to have no aliases")
 		}
-		if _, _, fromVals, toVals := matchUnorderedIndices(plainSeq.Content, plainSeq.Content, []int{0, 1}, []int{0, 1}, &Options{}, &aliasBudget{limit: 10}); fromVals == nil || toVals == nil {
-			t.Fatalf("expected non-nil materialized slices for non-aliased unordered match, got fromVals=%v toVals=%v", fromVals, toVals)
+		fromMatch, toMatched := matchUnorderedIndices(plainSeq.Content, plainSeq.Content, []int{0, 1}, []int{0, 1}, &Options{})
+		if fromMatch[0] != 0 || fromMatch[1] != 1 || !toMatched[0] || !toMatched[1] {
+			t.Fatalf("expected all items matched for identical plain sequence, got fromMatch=%v toMatched=%v", fromMatch, toMatched)
 		}
 
 		// Duplicate aliased items exercise toMatched continue and break inside
@@ -1115,8 +1116,8 @@ func TestAliasBudget_UnitAndBoundaries(t *testing.T) {
 				t.Errorf("%s: isKubernetesResourceNode() = %v, want %v", tc.name, got, tc.want)
 			}
 		}
-		if isStringScalarNode(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!str", Value: "v1"}) {
-			t.Errorf("isStringScalarNode must reject non-ScalarNode even with !!str tag")
+		if _, ok := stringScalarNodeValue(&yaml.Node{Kind: yaml.MappingNode, Tag: "!!str", Value: "v1"}); ok {
+			t.Errorf("stringScalarNodeValue must reject non-ScalarNode even with !!str tag")
 		}
 	})
 }

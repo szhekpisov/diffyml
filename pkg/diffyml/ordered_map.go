@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,6 +29,65 @@ func NewOrderedMap() *OrderedMap {
 	return &OrderedMap{
 		Keys:   nil,
 		Values: make(map[string]any),
+	}
+}
+
+// mapLookup looks up key in an *OrderedMap or map[string]any.
+func mapLookup(val any, key string) (any, bool) {
+	switch m := val.(type) {
+	case *OrderedMap:
+		v, ok := m.Values[key]
+		return v, ok
+	case map[string]any:
+		v, ok := m[key]
+		return v, ok
+	default:
+		return nil, false
+	}
+}
+
+// forEachMapEntry iterates an *OrderedMap in Keys order or a map[string]any in
+// sorted key order, invoking fn for each entry. Returns the entry count and
+// true if val was a map, or (0, false) otherwise.
+func forEachMapEntry(val any, fn func(key string, child any)) (int, bool) {
+	switch m := val.(type) {
+	case *OrderedMap:
+		for _, k := range m.Keys {
+			fn(k, m.Values[k])
+		}
+		return len(m.Keys), true
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			fn(k, m[k])
+		}
+		return len(m), true
+	default:
+		return 0, false
+	}
+}
+
+// transformMapValues clones an *OrderedMap (preserving Keys order) or
+// map[string]any, replacing each value with fn(key, value). Returns (nil, false)
+// if val is not a map.
+func transformMapValues(val any, fn func(key string, child any) any) (any, bool) {
+	switch m := val.(type) {
+	case *OrderedMap:
+		out := &OrderedMap{
+			Keys:   append([]string(nil), m.Keys...),
+			Values: make(map[string]any, len(m.Values)),
+		}
+		for _, k := range m.Keys {
+			out.Values[k] = fn(k, m.Values[k])
+		}
+		return out, true
+	case map[string]any:
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[k] = fn(k, v)
+		}
+		return out, true
+	default:
+		return nil, false
 	}
 }
 
@@ -122,23 +183,6 @@ func nodeToInterfaceImpl(node *yaml.Node, state *materializeState) any {
 		}
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i].Value
-			if key == "<<" {
-				// YAML merge key fallback. The internal pipeline pre-resolves
-				// merges via resolveMergeKeys (node_merge.go) at parse time,
-				// so this branch is unreachable from parseNodes output. It
-				// remains for callers that hand-construct *yaml.Node trees
-				// and pass them to nodeToInterface / ParseWithOrder directly.
-				merged := nodeToInterfaceImpl(node.Content[i+1], state)
-				if mergedMap, ok := merged.(*OrderedMap); ok {
-					for _, mk := range mergedMap.Keys {
-						if _, exists := om.Values[mk]; !exists {
-							om.Keys = append(om.Keys, mk)
-							om.Values[mk] = mergedMap.Values[mk]
-						}
-					}
-				}
-				continue
-			}
 			val := nodeToInterfaceImpl(node.Content[i+1], state)
 			om.Keys = append(om.Keys, key)
 			om.Values[key] = val

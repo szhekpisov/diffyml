@@ -5,6 +5,8 @@
 package diffyml
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -191,7 +193,7 @@ func TestCompareMappingNodes_OddContentFrom(t *testing.T) {
 			t.Fatalf("compareMappingNodes panicked on odd-Content from: %v", r)
 		}
 	}()
-	diffs := compareMappingNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{}, from, to, false)
 	if len(diffs) != 0 {
 		t.Errorf("expected no diffs from odd-Content trailing key, got %d", len(diffs))
 	}
@@ -208,7 +210,7 @@ func TestCompareMappingNodes_OddContentTo(t *testing.T) {
 			t.Fatalf("compareMappingNodes panicked on odd-Content to: %v", r)
 		}
 	}()
-	diffs := compareMappingNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareMappingNodes(DiffPath{}, from, to, false)
 	if len(diffs) != 0 {
 		t.Errorf("expected no diffs from odd-Content trailing to-side key, got %d", len(diffs))
 	}
@@ -221,7 +223,7 @@ func TestCompareMappingNodes_OddContentTo(t *testing.T) {
 func TestCompareSequenceNodesByIdentifier_AllRemovedAccumulate(t *testing.T) {
 	from := nodeFromYAML(t, "- name: a\n- name: b\n- name: c\n").Content[0]
 	to := nodeFromYAML(t, "- name: d\n").Content[0]
-	diffs := compareSequenceNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodes(DiffPath{}, from, to, false)
 	removed := 0
 	for _, d := range diffs {
 		if d.Type == DiffRemoved {
@@ -243,7 +245,7 @@ func TestCompareSequenceNodesByIdentifier_AddedAfterUnidentifiedItem(t *testing.
 	// the matched-id added loop continues past it; to[1] has a name and must
 	// still be flagged as added.
 	to := nodeFromYAML(t, "- value: 1\n- name: y\n").Content[0]
-	diffs := compareSequenceNodes(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).compareSequenceNodes(DiffPath{}, from, to, false)
 	hasAddedY := false
 	for _, d := range diffs {
 		if d.Type != DiffAdded {
@@ -576,7 +578,7 @@ b:
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := extractPathOrder(nodes, nil, &Options{})
+	order := extractPathOrder(nodes, nil, &Options{}, nil, nil)
 	if _, ok := order["b.ref.inner"]; !ok {
 		t.Errorf("expected b.ref.inner registered after sibling-alias cleanup; pathOrder=%v", order)
 	}
@@ -855,5 +857,457 @@ func TestResolveMappingMergeKeys_SourceFlattenViaAliasOnly(t *testing.T) {
 	}
 	if got := lookupMappingValueNode(host, "x"); got == nil || got.Value != "1" {
 		t.Errorf("expected x=1 merged into host via the hidden source; got %v", got)
+	}
+}
+
+// --- PR #295 simplification mutant kills ---
+
+// TestCompareDocs_K8sOnlyOnToSide pins the `hasKubernetesDocNode(to)` disjunct
+// in compareDocs: when only `to` contains a Kubernetes resource and
+// DetectKubernetes is true, compareK8sDocs must run and populate DocumentKind.
+// Kills EXPRESSION_REMOVE `hasKubernetesDocNode(to) -> false` in comparator.go.
+func TestCompareDocs_K8sOnlyOnToSide(t *testing.T) {
+	from := []byte("plain: value\n")
+	to := []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: app-cfg\ndata:\n  k: v\n")
+	diffs, err := Compare(from, to, &Options{DetectKubernetes: true})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	foundK8s := false
+	for _, d := range diffs {
+		if d.DocumentKind == "ConfigMap" {
+			foundK8s = true
+		}
+	}
+	if !foundK8s {
+		t.Errorf("expected K8s DocumentKind=ConfigMap when only to-side is K8s, got diffs=%+v", diffs)
+	}
+}
+
+// TestMatchUnorderedIndices_UnmatchedSentinelIsMinusOne pins the -1 sentinel
+// returned by matchUnorderedIndices for unmatched from-side items.
+// Kills INTEGER_INCREMENT `1 -> 2` in comparator.go.
+func TestMatchUnorderedIndices_UnmatchedSentinelIsMinusOne(t *testing.T) {
+	from := []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "a"}}
+	to := []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "b"}}
+	fromMatch, toMatched := matchUnorderedIndices(from, to, []int{0}, []int{0}, &Options{})
+	if len(fromMatch) != 1 || fromMatch[0] != -1 {
+		t.Errorf("expected fromMatch=[-1], got %v", fromMatch)
+	}
+	if len(toMatched) != 1 || toMatched[0] {
+		t.Errorf("expected toMatched=[false], got %v", toMatched)
+	}
+}
+
+// TestDetectListOrderChanges_MixedIdentifiedAndUnidentified pins idCount()'s
+// subtraction `len(itemID) - len(noID)`. When a list mixes identified and
+// unidentified items, `+` would inflate idCount above len(byID) and suppress
+// order-change detection.
+// Kills ARITHMETIC_BASE and INVERT_NEGATIVES in comparator.go:idCount.
+func TestDetectListOrderChanges_MixedIdentifiedAndUnidentified(t *testing.T) {
+	from := []byte("items:\n  - name: a\n  - name: b\n  - other: 1\n")
+	to := []byte("items:\n  - name: b\n  - name: a\n  - other: 1\n")
+	diffs, err := Compare(from, to, &Options{})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	foundOrder := false
+	for _, d := range diffs {
+		if d.Type == DiffOrderChanged {
+			foundOrder = true
+		}
+	}
+	if !foundOrder {
+		t.Errorf("expected DiffOrderChanged for reordered identified items alongside unidentified item, got %+v", diffs)
+	}
+}
+
+// TestEqualStrings_CouldBeJSONPreCheck pins both couldBeJSON(fromStr) and
+// couldBeJSON(toStr) guards in equalStrings: leading whitespace disqualifies
+// couldBeJSON even though json.Unmarshal would accept it.
+// Kills EXPRESSION_REMOVE on both couldBeJSON calls in comparator.go.
+func TestEqualStrings_CouldBeJSONPreCheck(t *testing.T) {
+	opts := &Options{FormatStrings: true}
+	if equalStrings(` {"a":1}`, `{"a":1}`, opts) {
+		t.Error("expected leading-space fromStr not to match via JSON canonicalization")
+	}
+	if equalStrings(`{"a":1}`, ` {"a":1}`, opts) {
+		t.Error("expected leading-space toStr not to match via JSON canonicalization")
+	}
+}
+
+// TestEqualNodes_StrVsIntScalarNotEqual pins `toN.Tag == "!!str"` in
+// equalNodes' string fast path: a string "42" must not equal an int 42.
+// Kills EXPRESSION_REMOVE and CONDITIONALS_NEGATION on toN.Tag in comparator.go.
+func TestEqualNodes_StrVsIntScalarNotEqual(t *testing.T) {
+	strNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "42"}
+	intNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "42"}
+	var visited nodeVisitedSet
+	if visited.equalNodes(strNode, intNode, &Options{}) {
+		t.Error("expected !!str \"42\" and !!int 42 not to be equal")
+	}
+}
+
+// TestDetailedFormatter_ColorStartPrefixes pins colorStart writes in
+// formatHeader, writeDocLabel, and formatEntryBatch.
+// Kills STATEMENT_REMOVE mutants in detailed_formatter.go.
+func TestDetailedFormatter_ColorStartPrefixes(t *testing.T) {
+	f := &DetailedFormatter{}
+	opts := &FormatOptions{Color: true, TrueColor: false}
+	diffs := []Difference{{
+		Path:         DiffPath{"spec"},
+		Type:         DiffAdded,
+		To:           map[string]any{"k": "v"},
+		DocumentName: "ConfigMap/app",
+	}}
+	out := f.Format(diffs, opts)
+
+	modPrefix := colorStart(opts, f.color(ColorRoleModified, opts))
+	docPrefix := colorStart(opts, f.color(ColorRoleDocName, opts))
+
+	if !strings.Contains(out, modPrefix+"Found ") {
+		t.Errorf("header missing modified color prefix; got %q", out)
+	}
+	if !strings.Contains(out, docPrefix+"(ConfigMap/app)") {
+		t.Errorf("doc label missing doc-name color prefix; got %q", out)
+	}
+	if !strings.Contains(out, modPrefix+"+ one map entry added:") {
+		t.Errorf("entry batch missing modified color prefix; got %q", out)
+	}
+}
+
+// TestBuildNeededPaths_PrefixTrueLeafFalse pins that strict path prefixes are
+// marked true (must descend) while leaf paths are marked false.
+// Kills CONDITIONALS_BOUNDARY, ARITHMETIC_BASE, INVERT_NEGATIVES, INTEGER_DECREMENT
+// at diffyml.go:buildNeededPaths.
+func TestBuildNeededPaths_PrefixTrueLeafFalse(t *testing.T) {
+	needed := buildNeededPaths([]Difference{{Path: DiffPath{"a", "b"}}})
+	if !needed["a"] {
+		t.Errorf("expected prefix \"a\" to be true, got %v", needed)
+	}
+	leaf, ok := needed["a.b"]
+	if !ok || leaf {
+		t.Errorf("expected leaf \"a.b\" to be present with false, got ok=%v val=%v", ok, leaf)
+	}
+}
+
+// TestPathWalker_ShouldDescendPrunesLeafContainers pins shouldDescend() and
+// its early-return guards in both MappingNode and SequenceNode branches.
+// Kills RETURN_TRUE on shouldDescend and BRANCH_IF on MappingNode/SequenceNode.
+func TestPathWalker_ShouldDescendPrunesLeafContainers(t *testing.T) {
+	mapDoc := nodeFromYAML(t, "m:\n  x: 1\n")
+	mw := &pathWalker{
+		pathOrder: make(map[string]int),
+		needed:    map[string]bool{"m": false, "m.x": false},
+	}
+	mw.walk(mapDoc)
+	if _, ok := mw.pathOrder["m"]; !ok {
+		t.Fatal("expected leaf mapping \"m\" to be registered")
+	}
+	if _, ok := mw.pathOrder["m.x"]; ok {
+		t.Error("expected child \"m.x\" not to be walked when \"m\" is marked leaf (false)")
+	}
+
+	seqDoc := nodeFromYAML(t, "s:\n  - name: x\n")
+	sw := &pathWalker{
+		pathOrder: make(map[string]int),
+		needed:    map[string]bool{"s": false, "s.x": false},
+	}
+	sw.walk(seqDoc)
+	if _, ok := sw.pathOrder["s"]; !ok {
+		t.Fatal("expected leaf sequence \"s\" to be registered")
+	}
+	if _, ok := sw.pathOrder["s.x"]; ok {
+		t.Error("expected child \"s.x\" not to be walked when \"s\" is marked leaf (false)")
+	}
+}
+
+// TestPathWalker_NilAliasTargetSkipsAliasSeenInit pins the `target == nil`
+// guard in pathWalker.walk so a broken alias returns before allocating aliasSeen.
+// Kills EXPRESSION_REMOVE `target == nil -> false` in diffyml.go.
+func TestPathWalker_NilAliasTargetSkipsAliasSeenInit(t *testing.T) {
+	w := &pathWalker{pathOrder: make(map[string]int)}
+	w.walk(&yaml.Node{Kind: yaml.AliasNode})
+	if w.aliasSeen != nil {
+		t.Errorf("expected nil aliasSeen for broken alias target, got %v", w.aliasSeen)
+	}
+}
+
+// TestCompareDiffSortKeys_MutantKills pins root-presence, exact-presence,
+// exact-order, and parent-presence comparisons in compareDiffSortKeys.
+// Kills all 6 surviving mutants in diffyml.go:compareDiffSortKeys.
+func TestCompareDiffSortKeys_MutantKills(t *testing.T) {
+	// b.hasRoot == false must fall back to lexical root comparison ("a" < "z"),
+	// not rootOrder (10 > 0).
+	if got := compareDiffSortKeys(
+		diffSortKey{root: "a", hasRoot: true, rootOrder: 10},
+		diffSortKey{root: "z", hasRoot: false, rootOrder: 0},
+	); got >= 0 {
+		t.Errorf("expected < 0 when b.hasRoot is false, got %d", got)
+	}
+
+	// Exact -1 return value when a.hasExact && !b.hasExact.
+	if got := compareDiffSortKeys(
+		diffSortKey{root: "r", hasExact: true},
+		diffSortKey{root: "r", hasExact: false},
+	); got != -1 {
+		t.Errorf("expected -1 when only a.hasExact is true, got %d", got)
+	}
+
+	// Both have exactOrder: higher exactOrder sorts after lower even when pathStr is lexically smaller.
+	if got := compareDiffSortKeys(
+		diffSortKey{root: "r", pathStr: "r.a", hasExact: true, exactOrder: 2},
+		diffSortKey{root: "r", pathStr: "r.b", hasExact: true, exactOrder: 1},
+	); got <= 0 {
+		t.Errorf("expected > 0 when a.exactOrder > b.exactOrder, got %d", got)
+	}
+
+	// Only b.hasParent is true: must fall back to pathStr ("r.z" > "r.a"), not parentOrder (0 < 5).
+	if got := compareDiffSortKeys(
+		diffSortKey{root: "r", pathStr: "r.z", depth: 2, hasParent: false, parentOrder: 0},
+		diffSortKey{root: "r", pathStr: "r.a", depth: 2, hasParent: true, parentOrder: 5},
+	); got <= 0 {
+		t.Errorf("expected > 0 when only b.hasParent is true, got %d", got)
+	}
+
+	// Only a.hasParent is true: must fall back to pathStr ("r.a" < "r.z"), not parentOrder (5 > 0).
+	if got := compareDiffSortKeys(
+		diffSortKey{root: "r", pathStr: "r.a", depth: 2, hasParent: true, parentOrder: 5},
+		diffSortKey{root: "r", pathStr: "r.z", depth: 2, hasParent: false, parentOrder: 0},
+	); got >= 0 {
+		t.Errorf("expected < 0 when only a.hasParent is true, got %d", got)
+	}
+}
+
+// TestGitLabFormatter_ExactLayoutAndNoHTMLEscape pins enc.SetEscapeHTML(false),
+// the 2-space indent, and the trailing newline per entry in GitLabFormatter.
+// Kills all 3 STATEMENT_REMOVE mutants in formatter.go.
+func TestGitLabFormatter_ExactLayoutAndNoHTMLEscape(t *testing.T) {
+	f := &GitLabFormatter{}
+	diffs := []Difference{{
+		Path: DiffPath{"a&b"},
+		Type: DiffModified,
+		From: "<old>",
+		To:   "<new>",
+	}}
+	out := f.Format(diffs, &FormatOptions{})
+	if !strings.Contains(out, "a&b") || !strings.Contains(out, "<old>") || strings.Contains(out, `\u003c`) || strings.Contains(out, `\u0026`) {
+		t.Errorf("expected unescaped HTML characters in GitLab JSON, got %q", out)
+	}
+	if !strings.HasPrefix(out, "[\n  {") || !strings.HasSuffix(out, "}\n]\n") {
+		t.Errorf("expected indented multi-line JSON array layout, got %q", out)
+	}
+}
+
+// TestCollectUnchangedDocs_KubernetesDetectionGate pins all three terms of the
+// K8s dispatch guard in collectUnchangedDocs.
+// Kills all 4 mutants at inverse.go:33.
+func TestCollectUnchangedDocs_KubernetesDetectionGate(t *testing.T) {
+	k8sA := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-a\ndata:\n  k: v\n"
+	k8sB := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm-b\ndata:\n  k: v\n"
+	plain := "data:\n  k: v\n"
+
+	// DetectKubernetes=false: positional pairing must not set DocumentName.
+	diffs, err := Compare([]byte(k8sA+"---\n"+k8sB), []byte(k8sB+"---\n"+k8sA), &Options{
+		Unchanged:        true,
+		DetectKubernetes: false,
+	})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	for _, d := range diffs {
+		if d.DocumentName != "" {
+			t.Errorf("expected empty DocumentName when DetectKubernetes=false, got %q", d.DocumentName)
+		}
+	}
+
+	// Only from has a K8s doc: K8s mode matches 0 docs (positional mode would report data.k unchanged).
+	diffs, err = Compare([]byte(k8sA), []byte(plain), &Options{
+		Unchanged:        true,
+		DetectKubernetes: true,
+	})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	if len(diffs) != 0 {
+		t.Errorf("expected 0 unchanged diffs when only from is K8s, got %+v", diffs)
+	}
+
+	// Only to has a K8s doc: K8s mode matches 0 docs (positional mode would report data.k unchanged).
+	diffs, err = Compare([]byte(plain), []byte(k8sA), &Options{
+		Unchanged:        true,
+		DetectKubernetes: true,
+	})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	if len(diffs) != 0 {
+		t.Errorf("expected 0 unchanged diffs when only to is K8s, got %+v", diffs)
+	}
+}
+
+// TestCollectUnchanged_UnorderedExactAndMultiplePartials pins continue/fi++/tj++
+// in collectUnchangedUnorderedItems when exact matches precede multiple partial
+// matches.
+// Kills INVERT_LOOP_CTRL, STATEMENT_REMOVE (fi++, tj++), INCREMENT_DECREMENT in inverse.go.
+func TestCollectUnchanged_UnorderedExactAndMultiplePartials(t *testing.T) {
+	from := []byte("items:\n  - k: same\n  - a: 1\n    b: 2\n  - c: 3\n    d: 4\n")
+	to := []byte("items:\n  - a: 1\n    b: 9\n  - k: same\n  - c: 3\n    d: 9\n")
+	diffs, err := Compare(from, to, &Options{
+		Unchanged:          true,
+		IgnoreOrderChanges: true,
+	})
+	if err != nil {
+		t.Fatalf("Compare failed: %v", err)
+	}
+	gotPaths := make(map[string]bool, len(diffs))
+	for _, d := range diffs {
+		gotPaths[d.Path.String()] = true
+	}
+	for _, want := range []string{"items.0", "items.1.a", "items.2.c"} {
+		if !gotPaths[want] {
+			t.Errorf("expected unchanged path %q, got %v", want, gotPaths)
+		}
+	}
+}
+
+// k8sAliasedDoc builds a parsed K8s ConfigMap containing container aliases so
+// alias-budget exhaustion can be triggered deterministically at low limits.
+func k8sAliasedDoc(t *testing.T, name, anchorVal, extra string) *yaml.Node {
+	t.Helper()
+	src := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + name + "\n" +
+		"anchor: &a\n  x: " + anchorVal + "\n  y: 2\n" +
+		"ref1: *a\nref2: *a\n" + extra
+	return nodeFromYAML(t, src)
+}
+
+// TestCollectUnchangedK8sDocs_BudgetShortCircuits pins the budget-exceeded
+// early returns after walkMatchedK8sDocs and detectRenames in collectUnchangedK8sDocs.
+// Kills BRANCH_IF mutants in inverse.go:collectUnchangedK8sDocs.
+func TestCollectUnchangedK8sDocs_BudgetShortCircuits(t *testing.T) {
+	normal := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: ok\ndata:\n  k: v\n")
+	aliasedA := k8sAliasedDoc(t, "heavy", "1", "data:\n  k: v\n")
+	aliasedB := k8sAliasedDoc(t, "heavy-renamed", "1", "data:\n  k: v\n")
+
+	// 1. Budget exceeded during walkMatchedK8sDocs after normal doc already produced a diff.
+	comp := newDocComparator(&Options{DetectKubernetes: true, Unchanged: true}, &aliasBudget{limit: 0})
+	if got := comp.collectUnchangedK8sDocs([]*yaml.Node{normal, aliasedA}, []*yaml.Node{normal, aliasedA}); got != nil || !comp.cycles.budget.exceeded {
+		t.Errorf("expected nil diffs and exceeded budget after matched walk, got diffs=%+v exceeded=%v", got, comp.cycles.budget.exceeded)
+	}
+
+	// 2. Budget exceeded during detectRenames after normal doc already produced a diff.
+	comp2 := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: true, Unchanged: true}, &aliasBudget{limit: 0})
+	if got := comp2.collectUnchangedK8sDocs([]*yaml.Node{normal, aliasedA}, []*yaml.Node{normal, aliasedB}); got != nil || !comp2.cycles.budget.exceeded {
+		t.Errorf("expected nil diffs and exceeded budget after detectRenames, got diffs=%+v exceeded=%v", got, comp2.cycles.budget.exceeded)
+	}
+}
+
+// TestCompareK8sDocs_BudgetShortCircuits pins the budget-exceeded early
+// returns in compareK8sDocs.
+// Kills surviving BRANCH_IF mutants in kubernetes.go:compareK8sDocs.
+func TestCompareK8sDocs_BudgetShortCircuits(t *testing.T) {
+	cm1From := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm1\ndata:\n  k: v1\n")
+	cm1To := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm1\ndata:\n  k: v2\n")
+	aliasedFrom := k8sAliasedDoc(t, "heavy-a", "1", "data:\n  k: v1\n")
+	aliasedToSame := k8sAliasedDoc(t, "heavy-a", "99", "data:\n  k: v2\n")
+	aliasedToRenamed := k8sAliasedDoc(t, "heavy-b", "99", "data:\n  k: v2\n")
+
+	// 1. Post-matched guard: cm1 emits a diff, aliasedFrom/aliasedToSame exceed budget in walkMatchedK8sDocs.
+	c1 := newDocComparator(&Options{DetectKubernetes: true}, &aliasBudget{limit: 0})
+	if got := c1.compareK8sDocs([]*yaml.Node{cm1From, aliasedFrom}, []*yaml.Node{cm1To, aliasedToSame}); got != nil || !c1.cycles.budget.exceeded {
+		t.Errorf("expected nil after matched walk budget exceed, got diffs=%+v exceeded=%v", got, c1.cycles.budget.exceeded)
+	}
+
+	// 2. Post-detectRenames guard: cm1 emits a diff, unmatched aliased docs exceed budget in detectRenames.
+	c2 := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: true}, &aliasBudget{limit: 0})
+	if got := c2.compareK8sDocs([]*yaml.Node{cm1From, aliasedFrom}, []*yaml.Node{cm1To, aliasedToRenamed}); got != nil || !c2.cycles.budget.exceeded {
+		t.Errorf("expected nil after detectRenames budget exceed, got diffs=%+v exceeded=%v", got, c2.cycles.budget.exceeded)
+	}
+
+	// 3. Post-renameMatched guard: budget allows detectRenames serialization (4 alias expansions across
+	// both docs) so rename succeeds, then exceeds during walkMatchedK8sDocs(renameMatched, ...).
+	c3 := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: true}, &aliasBudget{limit: 4})
+	if got := c3.compareK8sDocs([]*yaml.Node{cm1From, aliasedFrom}, []*yaml.Node{cm1To, aliasedToRenamed}); got != nil || !c3.cycles.budget.exceeded {
+		t.Errorf("expected nil after renameMatched walk budget exceed, got diffs=%+v exceeded=%v", got, c3.cycles.budget.exceeded)
+	}
+
+	// 4. remainingFrom loop guard: removed aliased doc exceeds budget during nodeToInterfaceWithBudget.
+	c4 := newDocComparator(&Options{DetectKubernetes: true, DetectRenames: false}, &aliasBudget{limit: 0})
+	if got := c4.compareK8sDocs([]*yaml.Node{aliasedFrom}, nil); got != nil || !c4.cycles.budget.exceeded {
+		t.Errorf("expected nil after remainingFrom budget exceed, got diffs=%+v exceeded=%v", got, c4.cycles.budget.exceeded)
+	}
+}
+
+// TestForEachMapEntry_NonMapReturnsZeroFalse pins the (0, false) return of
+// forEachMapEntry for non-map inputs.
+// Kills INTEGER_DECREMENT and INTEGER_INCREMENT in ordered_map.go.
+func TestForEachMapEntry_NonMapReturnsZeroFalse(t *testing.T) {
+	count, ok := forEachMapEntry(42, func(string, any) {
+		t.Error("callback should not be invoked for non-map input")
+	})
+	if count != 0 || ok {
+		t.Errorf("expected (0, false), got (%d, %v)", count, ok)
+	}
+}
+
+// TestRenameSerializationAndBudgetMutants pins resolveNode, budget-exceeded
+// early returns, and alias expansion in serializeDocument, buildRenamePairs,
+// and detectRenames.
+// Kills all surviving mutants in rename.go.
+func TestRenameSerializationAndBudgetMutants(t *testing.T) {
+	// serializeDocument: broken alias resolves to nil via resolveNode.
+	if got := serializeDocument(&yaml.Node{Kind: yaml.AliasNode}, &aliasBudget{limit: 10}); got != nil {
+		t.Errorf("expected nil for broken alias node, got %q", string(got))
+	}
+
+	// serializeDocument: budget exceeded returns nil (not "null\n").
+	aliased := k8sAliasedDoc(t, "a", "1", "data:\n  k: val\n")
+	b := &aliasBudget{limit: 0}
+	if got := serializeDocument(aliased, b); got != nil || !b.exceeded {
+		t.Errorf("expected nil and exceeded budget, got %q exceeded=%v", string(got), b.exceeded)
+	}
+
+	// serializeDocument: aliases are expanded via valueToYAMLNode (no "*a" marker).
+	expanded := serializeDocument(aliased, &aliasBudget{limit: 100})
+	if bytes.Contains(expanded, []byte("*a")) || !bytes.Contains(expanded, []byte("val")) {
+		t.Errorf("expected expanded YAML without alias markers, got %q", string(expanded))
+	}
+
+	// buildRenamePairs: budget exceeded on k8sFrom returns nil even if a later doc matches.
+	plainA := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plain-a\ndata:\n  k: same\n")
+	plainB := nodeFromYAML(t, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plain-b\ndata:\n  k: same\n")
+	bFrom := &aliasBudget{limit: 0}
+	if pairs := buildRenamePairs([]*yaml.Node{aliased, plainA}, []*yaml.Node{plainB}, []int{0, 1}, []int{0}, bFrom); pairs != nil || !bFrom.exceeded {
+		t.Errorf("expected nil pairs when k8sFrom exceeds budget, got pairs=%+v exceeded=%v", pairs, bFrom.exceeded)
+	}
+
+	// buildRenamePairs: budget exceeded on k8sTo returns nil even if a later doc matches.
+	bTo := &aliasBudget{limit: 0}
+	if pairs := buildRenamePairs([]*yaml.Node{plainA}, []*yaml.Node{aliased, plainB}, []int{0}, []int{0, 1}, bTo); pairs != nil || !bTo.exceeded {
+		t.Errorf("expected nil pairs when k8sTo exceeds budget, got pairs=%+v exceeded=%v", pairs, bTo.exceeded)
+	}
+
+	// detectRenames: budget exceeded returns (nil, nil, nil).
+	bDetect := &aliasBudget{limit: 0}
+	matched, remFrom, remTo := detectRenames([]*yaml.Node{aliased}, []*yaml.Node{plainB}, []int{0}, []int{0}, &Options{DetectRenames: true}, bDetect)
+	if !bDetect.exceeded || matched != nil || remFrom != nil || remTo != nil {
+		t.Errorf("expected all-nil return on budget exceed, got matched=%v remFrom=%v remTo=%v exceeded=%v", matched, remFrom, remTo, bDetect.exceeded)
+	}
+}
+
+// TestSerializeValue_SliceContainingOrderedMapPreservesOrder pins the []any
+// branch of valueToYAMLNode so nested *OrderedMap values serialize as YAML
+// mappings rather than Go structs via yaml.Node.Encode.
+// Kills BRANCH_IF in serialize.go:valueToYAMLNode.
+func TestSerializeValue_SliceContainingOrderedMapPreservesOrder(t *testing.T) {
+	om := NewOrderedMap()
+	om.Keys = []string{"z", "a"}
+	om.Values["z"] = 1
+	om.Values["a"] = 2
+
+	got := SerializeValue([]any{om})
+	want := "- z: 1\n  a: 2"
+	if got != want {
+		t.Errorf("SerializeValue([]any{*OrderedMap}) = %q, want %q", got, want)
 	}
 }

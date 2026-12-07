@@ -1,13 +1,10 @@
 // identifier_node.go - Node-based identifier extraction for list matching.
 //
-// Mirrors the any-based getIdentifier / canMatchByIdentifier but on raw
-// *yaml.Node, so the comparator can decide identifier-based matching without
-// materialising every list item. The contract pinned by
-// TestGetIdentifierNode_EquivalenceCorpus is:
-//
-//	getIdentifierNode(n, opts) == getIdentifier(nodeToInterface(n), opts)
-//
-// for every MappingNode reachable from a parsed (post-resolveMergeKeys) tree.
+// Extracts list-item identifiers directly from *yaml.Node trees so the
+// comparator can decide identifier-based matching without materialising every
+// list item. The contract pinned by TestGetIdentifierNode_EquivalenceCorpus is
+// equivalence with identifierFromMap / CanMatchByIdentifierWithAdditional
+// for every MappingNode/SequenceNode reachable from a parsed tree.
 package diffyml
 
 import (
@@ -47,8 +44,8 @@ func getIdentifierNode(n *yaml.Node, opts *Options) any {
 	return nil
 }
 
-// canMatchByIdentifierNodes mirrors canMatchByIdentifier for a slice of
-// nodes: every item must be a MappingNode (or fail the check), and at least
+// canMatchByIdentifierNodes checks whether a slice of nodes can be matched by
+// identifier: every item must be a MappingNode (or fail the check), and at least
 // one item must yield a usable comparable identifier. The nil and Kind guards
 // are kept independent so each mutation target is testable in isolation.
 func canMatchByIdentifierNodes(items []*yaml.Node, opts *Options) bool {

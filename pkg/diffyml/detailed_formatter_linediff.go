@@ -129,13 +129,13 @@ func (f *DetailedFormatter) renderLineDiffOps(sb *strings.Builder, ops []editOp,
 	for _, chunk := range collapseLineDiff(ops, nearChange) {
 		switch chunk.Type {
 		case chunkKeep:
-			f.writeColoredLine(sb, fmt.Sprintf("      %s", chunk.Line), f.colorContext(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("      %s", chunk.Line), f.color(ColorRoleContext, opts), opts)
 		case chunkInsert:
-			f.writeColoredLine(sb, fmt.Sprintf("    + %s", chunk.Line), f.colorAdded(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    + %s", chunk.Line), f.color(ColorRoleAdded, opts), opts)
 		case chunkDelete:
-			f.writeColoredLine(sb, fmt.Sprintf("    - %s", chunk.Line), f.colorRemoved(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    - %s", chunk.Line), f.color(ColorRoleRemoved, opts), opts)
 		case chunkCollapsed:
-			f.writeColoredLine(sb, fmt.Sprintf("    %s", collapsedRunLabel(chunk.Collapsed)), f.colorContext(opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    %s", collapsedRunLabel(chunk.Collapsed)), f.color(ColorRoleContext, opts), opts)
 		}
 	}
 }
@@ -151,7 +151,7 @@ func (f *DetailedFormatter) formatMultilineDiff(sb *strings.Builder, from, to st
 	descriptor := fmt.Sprintf("  ± value change in multiline text (%s %s, %s %s)",
 		formatCount(additions), pluralize(additions, "insert", "inserts"),
 		formatCount(deletions), pluralize(deletions, "deletion", "deletions"))
-	f.writeDescriptorLine(sb, descriptor, f.colorModified, opts)
+	f.writeDescriptorLine(sb, descriptor, ColorRoleModified, opts)
 
 	f.renderLineDiffOps(sb, ops, markNearChange(ops, opts.ContextLines), opts)
 	sb.WriteString("\n")

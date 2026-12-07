@@ -147,35 +147,72 @@ func Compare(from, to []byte, opts *Options) ([]Difference, error) {
 	// format pipeline downstream. Extract document path order after comparison
 	// succeeds so budget-exceeded inputs fail fast without walking twice.
 	budget := newAliasBudget(fromNodes, toNodes)
+	comp := newDocComparator(opts, budget)
 	var diffs []Difference
 	if opts.Unchanged {
-		diffs, err = collectUnchangedDocsWithBudget(fromNodes, toNodes, opts, budget)
+		diffs, err = comp.collectUnchangedDocs(fromNodes, toNodes)
 	} else {
-		diffs, err = compareDocsWithBudget(fromNodes, toNodes, opts, budget)
+		diffs, err = comp.compareDocs(fromNodes, toNodes)
 	}
 	if err != nil {
 		return nil, err
 	}
-	pathOrder := extractPathOrder(fromNodes, toNodes, opts)
-	sortDiffsWithOrder(diffs, pathOrder)
+	// gomutants:disable-next-line CONDITIONALS_BOUNDARY,INTEGER_DECREMENT reason="sorting 0 or 1 diffs is a no-op; fast path skips path-order extraction"
+	if len(diffs) > 1 {
+		pathOrder := extractPathOrder(fromNodes, toNodes, opts, buildNeededPaths(diffs), &aliasBudget{limit: budget.limit})
+		sortDiffsWithOrder(diffs, pathOrder)
+	}
 
 	return diffs, nil
 }
 
+// appendPathSegment appends seg to buf using the same formatting rules as DiffPath.String.
+func appendPathSegment(buf []byte, seg string) []byte {
+	switch {
+	case strings.Contains(seg, "."):
+		buf = append(buf, '[')
+		buf = append(buf, seg...)
+		return append(buf, ']')
+	case len(buf) > 0 && !strings.HasPrefix(seg, "["):
+		buf = append(buf, '.')
+		return append(buf, seg...)
+	default:
+		return append(buf, seg...)
+	}
+}
+
+// buildNeededPaths builds the set of path strings that sortDiffsWithOrder may
+// look up for diffs. A value of true marks a strict prefix that pathWalker must
+// descend into; false marks a leaf path that only needs to be registered.
+func buildNeededPaths(diffs []Difference) map[string]bool {
+	needed := make(map[string]bool, len(diffs))
+	var buf []byte
+	for i := range diffs {
+		p := diffs[i].Path
+		buf = buf[:0]
+		for k, seg := range p {
+			buf = appendPathSegment(buf, seg)
+			if k < len(p)-1 {
+				if !needed[string(buf)] {
+					needed[string(buf)] = true
+				}
+			} else if _, exists := needed[string(buf)]; !exists {
+				needed[string(buf)] = false
+			}
+		}
+	}
+	return needed
+}
+
 // pathWalker holds state for extractPathOrder to avoid per-node DiffPath and String allocations.
-// It maintains an incremental byte buffer that is pushed/popped as we descend/ascend,
-// avoiding full path reconstruction on every node.
+// It maintains an incremental byte buffer that is pushed/popped as we descend/ascend.
 type pathWalker struct {
 	pathOrder map[string]int
 	index     int
 	opts      *Options
-	// buf is the incrementally-built path string as bytes.
-	buf []byte
-	// lengths tracks buf length before each push for efficient pop.
-	lengths []int
-	// aliasSeen tracks alias targets currently being walked to break cycles
-	// (e.g. an anchor whose subtree contains an alias back to itself).
-	// Lazily initialised on first encounter.
+	buf       []byte
+	lengths   []int
+	needed    map[string]bool
 	aliasSeen map[*yaml.Node]bool
 	budget    *aliasBudget
 }
@@ -183,17 +220,7 @@ type pathWalker struct {
 // push appends a segment to the running path buffer.
 func (w *pathWalker) push(seg string) {
 	w.lengths = append(w.lengths, len(w.buf))
-	switch {
-	case strings.Contains(seg, "."):
-		w.buf = append(w.buf, '[')
-		w.buf = append(w.buf, seg...)
-		w.buf = append(w.buf, ']')
-	case len(w.buf) > 0 && (len(seg) == 0 || seg[0] != '['):
-		w.buf = append(w.buf, '.')
-		w.buf = append(w.buf, seg...)
-	default:
-		w.buf = append(w.buf, seg...)
-	}
+	w.buf = appendPathSegment(w.buf, seg)
 }
 
 // pop restores the path buffer to the state before the last push.
@@ -203,46 +230,44 @@ func (w *pathWalker) pop() {
 	w.lengths = w.lengths[:n]
 }
 
-// register registers the current path in pathOrder if not already present.
+// register records the current path in pathOrder if not already present.
 func (w *pathWalker) register() {
 	if len(w.buf) == 0 {
 		return
 	}
-	key := string(w.buf)
-	if _, exists := w.pathOrder[key]; !exists {
-		w.pathOrder[key] = w.index
+	if _, exists := w.pathOrder[string(w.buf)]; !exists {
+		w.pathOrder[string(w.buf)] = w.index
 		w.index++
 	}
 }
 
+func (w *pathWalker) shouldDescend() bool {
+	return w.needed == nil || len(w.buf) == 0 || w.needed[string(w.buf)]
+}
+
+func (w *pathWalker) walkChild(seg string, child *yaml.Node) {
+	w.push(seg)
+	if _, ok := w.needed[string(w.buf)]; w.needed == nil || ok {
+		w.walk(child)
+	}
+	w.pop()
+}
+
 // walk recursively extracts path ordering from a *yaml.Node tree using the
-// incremental path buffer. After resolveMergeKeys runs at parse time, "<<" keys
-// are gone from MappingNode contents, so MappingNode iteration is straight
-// source-order. Aliases are dereferenced inline with a per-walk cycle break
-// (mirroring nodeToInterfaceImpl's seen-set), so a cyclic anchor terminates
-// instead of recursing forever.
+// incremental path buffer. Aliases are dereferenced inline with a per-walk
+// cycle break and alias budget so cyclic anchors and alias bombs terminate.
 func (w *pathWalker) walk(n *yaml.Node) {
 	if n == nil {
-		w.register()
 		return
 	}
 	switch n.Kind {
 	case yaml.DocumentNode:
-		// DocumentNodes only appear at the root, where w.buf is empty and
-		// w.register() is a no-op; skip the call and let the recursion guard
-		// on empty Content handle the no-content case.
 		if len(n.Content) > 0 {
 			w.walk(n.Content[0])
 		}
 	case yaml.AliasNode:
 		target := n.Alias
-		if target == nil {
-			return
-		}
-		// aliasSeen is allocated lazily on first alias encounter; a read on
-		// the nil map returns the zero value (false), so the cycle check runs
-		// unconditionally before allocation.
-		if w.aliasSeen[target] {
+		if target == nil || w.aliasSeen[target] {
 			return
 		}
 		if w.budget != nil && isContainerNode(target) && !w.budget.consume() {
@@ -256,13 +281,17 @@ func (w *pathWalker) walk(n *yaml.Node) {
 		delete(w.aliasSeen, target)
 	case yaml.MappingNode:
 		w.register()
+		if !w.shouldDescend() {
+			return
+		}
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			w.push(n.Content[i].Value)
-			w.walk(n.Content[i+1])
-			w.pop()
+			w.walkChild(n.Content[i].Value, n.Content[i+1])
 		}
 	case yaml.SequenceNode:
 		w.register()
+		if !w.shouldDescend() {
+			return
+		}
 		for i, item := range n.Content {
 			var seg string
 			if id := getIdentifierNode(item, w.opts); isComparableIdentifier(id) {
@@ -270,25 +299,24 @@ func (w *pathWalker) walk(n *yaml.Node) {
 			} else {
 				seg = strconv.Itoa(i)
 			}
-			w.push(seg)
-			w.walk(item)
-			w.pop()
+			w.walkChild(seg, item)
 		}
 	default:
-		// ScalarNode and any unknown kind: just register the current path.
 		w.register()
 	}
 }
 
-// extractPathOrder extracts the order of all paths from parsed documents
+// extractPathOrder extracts the document order of paths from parsed documents
 // (per-document *yaml.Node trees, already merge-resolved by parseNodes).
-func extractPathOrder(fromNodes, toNodes []*yaml.Node, opts *Options) map[string]int {
+// When needed is non-nil, subtrees outside needed are skipped.
+func extractPathOrder(fromNodes, toNodes []*yaml.Node, opts *Options, needed map[string]bool, budget *aliasBudget) map[string]int {
 	w := pathWalker{
-		pathOrder: make(map[string]int),
+		pathOrder: make(map[string]int, len(needed)),
 		opts:      opts,
 		buf:       make([]byte, 0, 256),
 		lengths:   make([]int, 0, 16),
-		budget:    newAliasBudget(fromNodes, toNodes),
+		needed:    needed,
+		budget:    budget,
 	}
 
 	for _, n := range fromNodes {
@@ -303,23 +331,11 @@ func extractPathOrder(fromNodes, toNodes []*yaml.Node, opts *Options) map[string
 
 // hasIdentifierField checks if a value is a map containing "name" or "id" fields.
 func hasIdentifierField(val any) bool {
-	if om, ok := val.(*OrderedMap); ok {
-		if _, hasName := om.Values["name"]; hasName {
-			return true
-		}
-		if _, hasID := om.Values["id"]; hasID {
-			return true
-		}
+	if _, ok := mapLookup(val, "name"); ok {
+		return true
 	}
-	if m, ok := val.(map[string]any); ok {
-		if _, hasName := m["name"]; hasName {
-			return true
-		}
-		if _, hasID := m["id"]; hasID {
-			return true
-		}
-	}
-	return false
+	_, ok := mapLookup(val, "id")
+	return ok
 }
 
 // isListEntryDiff checks if a difference represents a list entry.
@@ -348,95 +364,78 @@ func isListEntryDiff(diff Difference) bool {
 	return hasIdentifierField(val)
 }
 
-// compareByRootOrder compares two diff paths by their root component's document order.
-// Returns (comparison result, true) if roots differ and can be compared, (0, false) otherwise.
-func compareByRootOrder(pathI, pathJ DiffPath, pathOrder map[string]int) (int, bool) {
-	rootI := pathI.Root()
-	rootJ := pathJ.Root()
-
-	if rootI == rootJ {
-		return 0, false
-	}
-
-	orderI, okI := pathOrder[rootI]
-	orderJ, okJ := pathOrder[rootJ]
-	if okI && okJ {
-		return cmp.Compare(orderI, orderJ), true
-	}
-	return cmp.Compare(rootI, rootJ), true
+// diffSortKey pre-computes every order lookup for a Difference once in O(D)
+// so slices.SortStableFunc runs with zero map lookups or path allocations.
+type diffSortKey struct {
+	root, pathStr                      string
+	rootOrder, exactOrder, parentOrder int
+	depth, idx                         int
+	hasRoot, hasExact, hasParent       bool
 }
 
 func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
-	if len(diffs) == 0 {
-		return
-	}
+	keys := make([]diffSortKey, len(diffs))
+	for i, d := range diffs {
+		pathStr := d.Path.String()
+		root := d.Path.Root()
+		rootOrder, hasRoot := pathOrder[root]
+		exactOrder, hasExact := pathOrder[pathStr]
 
-	// Pre-compute path strings to avoid repeated String() calls during O(n log n) comparisons.
-	pathStrs := make([]string, len(diffs))
-	for i := range diffs {
-		pathStrs[i] = diffs[i].Path.String()
-	}
-
-	findParentOrder := func(path DiffPath) (int, bool) {
-		for !path.IsEmpty() {
-			if order, ok := pathOrder[path.String()]; ok {
-				return order, true
+		k := diffSortKey{
+			root:       root,
+			pathStr:    pathStr,
+			rootOrder:  rootOrder,
+			exactOrder: exactOrder,
+			depth:      d.Path.Depth(),
+			idx:        i,
+			hasRoot:    hasRoot,
+			hasExact:   hasExact,
+		}
+		// gomutants:disable-next-line EXPRESSION_REMOVE reason="optimization; compareDiffSortKeys returns on hasExact before reading parentOrder"
+		if !hasExact {
+			for p := d.Path.Parent(); !p.IsEmpty(); p = p.Parent() {
+				if order, ok := pathOrder[p.String()]; ok {
+					k.parentOrder = order
+					k.hasParent = true
+					break
+				}
 			}
-			path = path.Parent()
 		}
-		return 0, false
+		keys[i] = k
 	}
 
-	// Sort indices to keep pathStrs aligned with diffs.
-	indices := make([]int, len(diffs))
-	for i := range indices {
-		indices[i] = i
-	}
+	slices.SortStableFunc(keys, compareDiffSortKeys)
 
-	slices.SortStableFunc(indices, func(i, j int) int {
-		pathI := diffs[i].Path
-		pathJ := diffs[j].Path
-
-		if c, decided := compareByRootOrder(pathI, pathJ, pathOrder); decided {
-			return c
-		}
-
-		return compareByExactOrParentOrderCached(pathStrs[i], pathStrs[j], pathI, pathJ, pathOrder, findParentOrder)
-	})
-
-	// Reorder diffs according to sorted indices.
 	sorted := make([]Difference, len(diffs))
-	for i, idx := range indices {
-		sorted[i] = diffs[idx]
+	for i, k := range keys {
+		sorted[i] = diffs[k.idx]
 	}
 	copy(diffs, sorted)
 }
 
-// compareByExactOrParentOrderCached compares two paths within the same root using exact or parent order, with pre-computed path strings.
-func compareByExactOrParentOrderCached(strI, strJ string, pathI, pathJ DiffPath, pathOrder map[string]int, findParentOrder func(DiffPath) (int, bool)) int {
-	orderI, okI := pathOrder[strI]
-	orderJ, okJ := pathOrder[strJ]
-	if okI && okJ {
-		return cmp.Compare(orderI, orderJ)
+func compareDiffSortKeys(a, b diffSortKey) int {
+	if a.root != b.root {
+		if a.hasRoot && b.hasRoot {
+			return cmp.Compare(a.rootOrder, b.rootOrder)
+		}
+		return cmp.Compare(a.root, b.root)
 	}
-	if okI && !okJ {
-		return -1
-	}
-	if !okI && okJ {
+	if a.hasExact != b.hasExact {
+		if a.hasExact {
+			return -1
+		}
 		return 1
 	}
-
-	parentOrderI, okI := findParentOrder(pathI)
-	parentOrderJ, okJ := findParentOrder(pathJ)
-	if okI && okJ {
-		if c := cmp.Compare(parentOrderI, parentOrderJ); c != 0 {
+	if a.hasExact {
+		return cmp.Compare(a.exactOrder, b.exactOrder)
+	}
+	if a.hasParent && b.hasParent {
+		if c := cmp.Compare(a.parentOrder, b.parentOrder); c != 0 {
 			return c
 		}
 	}
-
-	if c := cmp.Compare(pathI.Depth(), pathJ.Depth()); c != 0 {
+	if c := cmp.Compare(a.depth, b.depth); c != 0 {
 		return c
 	}
-
-	return cmp.Compare(strI, strJ)
+	return cmp.Compare(a.pathStr, b.pathStr)
 }

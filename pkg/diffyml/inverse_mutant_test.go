@@ -46,7 +46,10 @@ func TestCollectUnchangedDocs_UnevenPositional(t *testing.T) {
 				t.Fatalf("collectUnchangedDocs panicked on uneven docs: %v", r)
 			}
 		}()
-		diffs := collectUnchangedDocs(from, to, &Options{})
+		diffs, err := newDocComparator(&Options{}, nil).collectUnchangedDocs(from, to)
+		if err != nil {
+			t.Fatalf("collectUnchangedDocs error: %v", err)
+		}
 		// The shared first document (a: 1) is equal and collapses at "[0]".
 		var sawDoc0 bool
 		for _, d := range diffs {
@@ -77,7 +80,7 @@ func TestCollectUnchangedDocs_UnevenPositional(t *testing.T) {
 func TestCollectUnchanged_KindMismatchReturnsNil(t *testing.T) {
 	from := mappingFromYAML(t, "a: b\n")   // mapping {a: b}
 	to := mappingFromYAML(t, "- a\n- b\n") // sequence [a, b]
-	diffs := collectUnchanged(DiffPath{}, from, to, &Options{}, false)
+	diffs := newDocComparator(&Options{}, nil).collectUnchanged(DiffPath{}, from, to, false)
 	if len(diffs) != 0 {
 		t.Errorf("mapping vs sequence must yield no unchanged entries, got %+v", diffs)
 	}
@@ -90,12 +93,12 @@ func TestCollectUnchanged_KindMismatchReturnsNil(t *testing.T) {
 // deepEqualNodes pre-check: equal scalars collapse to a single entry, unequal
 // scalars yield nothing.
 func TestCollectUnchanged_ScalarBranch(t *testing.T) {
-	equal := collectUnchanged(DiffPath{"k"}, scalarNode("v"), scalarNode("v"), &Options{}, false)
+	equal := newDocComparator(&Options{}, nil).collectUnchanged(DiffPath{"k"}, scalarNode("v"), scalarNode("v"), false)
 	if len(equal) != 1 || equal[0].Type != DiffUnchanged || equal[0].To != "v" {
 		t.Fatalf("equal scalars must collapse to one unchanged entry, got %+v", equal)
 	}
 
-	if unequal := collectUnchanged(DiffPath{"k"}, scalarNode("v"), scalarNode("w"), &Options{}, false); len(unequal) != 0 {
+	if unequal := newDocComparator(&Options{}, nil).collectUnchanged(DiffPath{"k"}, scalarNode("v"), scalarNode("w"), false); len(unequal) != 0 {
 		t.Errorf("unequal scalars must yield nothing, got %+v", unequal)
 	}
 }
@@ -108,7 +111,7 @@ func TestCollectUnchanged_ScalarBranch(t *testing.T) {
 func TestCollectUnchanged_SequenceCollapse(t *testing.T) {
 	from := resolveNode(nodeFromYAML(t, "- 1\n- 2\n"))
 	to := resolveNode(nodeFromYAML(t, "- 1\n- 2\n"))
-	diffs := collectUnchanged(DiffPath{"list"}, from, to, &Options{}, false)
+	diffs := newDocComparator(&Options{}, nil).collectUnchanged(DiffPath{"list"}, from, to, false)
 	if len(diffs) != 1 || diffs[0].Type != DiffUnchanged {
 		t.Fatalf("equal sequence must collapse to one unchanged entry, got %+v", diffs)
 	}
@@ -130,7 +133,7 @@ func TestCollectUnchangedMapping_OddContentFrom(t *testing.T) {
 			t.Fatalf("collectUnchangedMapping panicked on odd-Content from: %v", r)
 		}
 	}()
-	if diffs := collectUnchangedMapping(DiffPath{}, from, to, &Options{}); len(diffs) != 0 {
+	if diffs := newDocComparator(&Options{}, nil).descendUnchangedMapping(DiffPath{}, from, to, indexMappingValues(from), indexMappingValues(to)); len(diffs) != 0 {
 		t.Errorf("odd-Content trailing key must be skipped, got %+v", diffs)
 	}
 }
@@ -143,7 +146,7 @@ func TestCollectUnchangedMapping_OddContentFrom(t *testing.T) {
 func TestCollectUnchangedMapping_StepTwoSkipsValueNodes(t *testing.T) {
 	from := mappingFromYAML(t, "m: hit\nz: 9\n")
 	to := mappingFromYAML(t, "m: x\nhit: hit\nz: 9\n")
-	diffs := collectUnchangedMapping(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).descendUnchangedMapping(DiffPath{}, from, to, indexMappingValues(from), indexMappingValues(to))
 	if hasPath(diffs, "hit") {
 		t.Errorf("i += 1 mutant leaked a value node ('hit') as a key, got %+v", diffs)
 	}
@@ -159,7 +162,7 @@ func TestCollectUnchangedMapping_StepTwoSkipsValueNodes(t *testing.T) {
 func TestCollectUnchangedMapping_KeyAbsentInToSkipped(t *testing.T) {
 	from := mappingFromYAML(t, "a: 5\ngone: 1\n")
 	to := mappingFromYAML(t, "a: 1\n")
-	diffs := collectUnchangedMapping(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).descendUnchangedMapping(DiffPath{}, from, to, indexMappingValues(from), indexMappingValues(to))
 	if len(diffs) != 0 {
 		t.Errorf("from-only key must not match against position 0, got %+v", diffs)
 	}
@@ -171,7 +174,7 @@ func TestCollectUnchangedMapping_KeyAbsentInToSkipped(t *testing.T) {
 func TestCollectUnchangedMapping_ContinueNotBreak(t *testing.T) {
 	from := mappingFromYAML(t, "gone: 1\nkeep: 2\n")
 	to := mappingFromYAML(t, "keep: 2\n")
-	diffs := collectUnchangedMapping(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).descendUnchangedMapping(DiffPath{}, from, to, indexMappingValues(from), indexMappingValues(to))
 	var sawKeep bool
 	for _, d := range diffs {
 		if d.Path.String() == "keep" {
@@ -197,7 +200,7 @@ func TestCollectUnchangedSequence_DispatchRequiresBothSides(t *testing.T) {
 	t.Run("from matchable only", func(t *testing.T) {
 		from := mappingSeq(t, "- name: a\n  v: 1\n")
 		to := mappingSeq(t, "- v: 1\n  other: x\n")
-		diffs := collectUnchangedSequence(DiffPath{}, from, to, &Options{})
+		diffs := newDocComparator(&Options{}, nil).collectUnchangedSequence(DiffPath{}, from, to)
 		if !hasPath(diffs, "0.v") {
 			t.Errorf("expected positional match at 0.v, got %+v", diffs)
 		}
@@ -206,7 +209,7 @@ func TestCollectUnchangedSequence_DispatchRequiresBothSides(t *testing.T) {
 	t.Run("to matchable only", func(t *testing.T) {
 		from := mappingSeq(t, "- v: 1\n  other: x\n")
 		to := mappingSeq(t, "- name: a\n  v: 1\n")
-		diffs := collectUnchangedSequence(DiffPath{}, from, to, &Options{})
+		diffs := newDocComparator(&Options{}, nil).collectUnchangedSequence(DiffPath{}, from, to)
 		if !hasPath(diffs, "0.v") {
 			t.Errorf("expected positional match at 0.v, got %+v", diffs)
 		}
@@ -220,7 +223,7 @@ func TestCollectUnchangedSequence_DispatchRequiresBothSides(t *testing.T) {
 func TestCollectUnchangedSequenceByIdentifier_KeylessItemContinues(t *testing.T) {
 	from := mappingSeq(t, "- x: 1\n- name: a\n  v: 9\n")
 	to := mappingSeq(t, "- name: a\n  v: 9\n")
-	diffs := collectUnchangedSequence(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedSequence(DiffPath{}, from, to)
 	if !hasPath(diffs, "a") {
 		t.Errorf("identified item after a keyless one must still be paired, got %+v", diffs)
 	}
@@ -235,7 +238,7 @@ func TestCollectUnchangedSequenceByIdentifier_KeylessItemContinues(t *testing.T)
 func TestCollectUnchangedSequenceByIdentifier_UnmatchedIdContinues(t *testing.T) {
 	from := mappingSeq(t, "- name: gone\n  v: 9\n- name: a\n  v: 9\n")
 	to := mappingSeq(t, "- name: a\n  v: 9\n")
-	diffs := collectUnchangedSequence(DiffPath{}, from, to, &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedSequence(DiffPath{}, from, to)
 	if !hasPath(diffs, "a") {
 		t.Errorf("a matched item after an unmatched id must still be reported, got %+v", diffs)
 	}
@@ -273,7 +276,8 @@ func TestCollectMatchedK8sUnchanged_UseToIdxAffectsPath(t *testing.T) {
 	to := nodesFromYAMLT(t, k8sCM("other", "x")+"---\n"+k8sCM("cfg", "same"))
 	matched := map[int]int{0: 1}
 
-	diffs := collectMatchedK8sUnchanged(matched, from, to, materializeK8sDocs(to), &Options{DetectKubernetes: true}, true)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, true, comp.collectUnchangedRoot)
 	d := requireUnchanged(t, diffs)
 	if !strings.HasPrefix(d.Path.String(), "[1]") {
 		t.Errorf("path = %q, want [1] prefix (toIdx)", d.Path.String())
@@ -293,7 +297,8 @@ func TestCollectMatchedK8sUnchanged_PrefixFromHasMore(t *testing.T) {
 	to := nodesFromYAMLT(t, k8sCM("cfg", "same"))
 	matched := map[int]int{0: 0}
 
-	diffs := collectMatchedK8sUnchanged(matched, from, to, materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.collectUnchangedRoot)
 	d := requireUnchanged(t, diffs)
 	if !strings.HasPrefix(d.Path.String(), "[0]") {
 		t.Errorf("path = %q, want [0] prefix even when only from has multiple docs", d.Path.String())
@@ -308,7 +313,8 @@ func TestCollectMatchedK8sUnchanged_PrefixToHasMore(t *testing.T) {
 	to := nodesFromYAMLT(t, k8sCM("extra", "x")+"---\n"+k8sCM("cfg", "same"))
 	matched := map[int]int{0: 1}
 
-	diffs := collectMatchedK8sUnchanged(matched, from, to, materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.collectUnchangedRoot)
 	d := requireUnchanged(t, diffs)
 	if !strings.HasPrefix(d.Path.String(), "[0]") {
 		t.Errorf("path = %q, want [0] prefix when only to has multiple docs", d.Path.String())
@@ -325,7 +331,8 @@ func TestCollectMatchedK8sUnchanged_SetsDocFields(t *testing.T) {
 	to := nodesFromYAMLT(t, k8sCM("a", "y")+"---\n"+k8sCM("cfg", "same"))
 	matched := map[int]int{1: 1}
 
-	diffs := collectMatchedK8sUnchanged(matched, from, to, materializeK8sDocs(to), &Options{DetectKubernetes: true}, false)
+	comp := newDocComparator(&Options{DetectKubernetes: true}, nil)
+	diffs := comp.walkMatchedK8sDocs(matched, from, to, false, comp.collectUnchangedRoot)
 	d := requireUnchanged(t, diffs)
 	if d.DocumentIndex != 1 {
 		t.Errorf("DocumentIndex = %d, want 1", d.DocumentIndex)
@@ -351,15 +358,6 @@ func requireUnchanged(t *testing.T, diffs []Difference) Difference {
 
 // --- collectUnchangedUnorderedItems pairing (finding-2 unordered matcher) ---
 
-// allIdx returns the index slice [0, 1, ..., n-1].
-func allIdx(n int) []int {
-	idx := make([]int, n)
-	for i := range idx {
-		idx[i] = i
-	}
-	return idx
-}
-
 // TestCollectUnchangedUnorderedItems_NoToItemReuse pins the toMatched guard and
 // its assignment: an already-paired to item must not match a second from item.
 // from=[5,5], to=[5,9] has only one 5 on the to side, so exactly one item may
@@ -369,7 +367,7 @@ func allIdx(n int) []int {
 func TestCollectUnchangedUnorderedItems_NoToItemReuse(t *testing.T) {
 	from := mappingSeq(t, "- 5\n- 5\n").Content
 	to := mappingSeq(t, "- 5\n- 9\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	if len(diffs) != 1 {
 		t.Fatalf("expected exactly one matched item, got %d: %+v", len(diffs), diffs)
 	}
@@ -385,7 +383,7 @@ func TestCollectUnchangedUnorderedItems_NoToItemReuse(t *testing.T) {
 func TestCollectUnchangedUnorderedItems_BreakAfterMatch(t *testing.T) {
 	from := mappingSeq(t, "- 5\n").Content
 	to := mappingSeq(t, "- 5\n- 5\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	if len(diffs) != 1 {
 		t.Fatalf("expected exactly one collapse (break stops after first match), got %d: %+v", len(diffs), diffs)
 	}
@@ -399,7 +397,7 @@ func TestCollectUnchangedUnorderedItems_BreakAfterMatch(t *testing.T) {
 func TestCollectUnchangedUnorderedItems_RemainderPairsFromZero(t *testing.T) {
 	from := mappingSeq(t, "- x: 1\n  y: 2\n").Content
 	to := mappingSeq(t, "- x: 1\n  y: 9\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	if !hasPath(diffs, "0.x") {
 		t.Errorf("expected the equal leaf 0.x from the positional remainder, got %+v", diffs)
 	}
@@ -412,7 +410,7 @@ func TestCollectUnchangedUnorderedItems_RemainderPairsFromZero(t *testing.T) {
 func TestCollectUnchangedUnorderedItems_RemainderTruncatesToMin(t *testing.T) {
 	from := mappingSeq(t, "- x: 1\n  y: 2\n- x: 1\n  y: 3\n").Content
 	to := mappingSeq(t, "- x: 1\n  y: 9\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	if !hasPath(diffs, "0.x") {
 		t.Errorf("expected 0.x from the single positional pair, got %+v", diffs)
 	}
@@ -427,7 +425,7 @@ func TestCollectUnchangedUnorderedItems_RemainderTruncatesToMin(t *testing.T) {
 func TestCollectUnchangedUnorderedItems_ContinueScansRemainingToItems(t *testing.T) {
 	from := mappingSeq(t, "- 10\n- 20\n- 30\n").Content
 	to := mappingSeq(t, "- 10\n- 30\n- 20\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	for _, p := range []string{"0", "1", "2"} {
 		if !hasPath(diffs, p) {
 			t.Errorf("expected all reordered items matched (continue, not break); missing %q in %+v", p, diffs)
@@ -445,7 +443,7 @@ func TestCollectUnchangedUnorderedItems_ContinueScansRemainingToItems(t *testing
 func TestCollectUnchangedUnorderedItems_MixedMatchAndRemainder(t *testing.T) {
 	from := mappingSeq(t, "- a: 1\n  z: 7\n- m: 1\n").Content
 	to := mappingSeq(t, "- m: 1\n- a: 9\n  z: 7\n").Content
-	diffs := collectUnchangedUnorderedItems(DiffPath{}, from, to, allIdx(len(from)), allIdx(len(to)), &Options{})
+	diffs := newDocComparator(&Options{}, nil).collectUnchangedUnorderedItems(DiffPath{}, from, to, iotaIndices(len(from)), iotaIndices(len(to)))
 	if !hasPath(diffs, "1") {
 		t.Errorf("expected the exact-matched item collapsed at index 1, got %+v", diffs)
 	}

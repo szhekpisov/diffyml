@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -160,4 +161,90 @@ func TestFormatVersionDefaults(t *testing.T) {
 	if result != expected {
 		t.Errorf("Expected: %q, got: %q", expected, result)
 	}
+}
+
+// Regression: main() must not hijack flag values (e.g. `--mask-placeholder -h`)
+// or positional arguments after `--` (e.g. `-- -V`) as help/version requests.
+func TestMain_HelpAndVersionNotHijackedByFlagValueOrDoubleDash(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, testBinaryName())
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build test binary: %v\n%s", err, out)
+	}
+
+	fromFile := filepath.Join(dir, "from.yaml")
+	toFile := filepath.Join(dir, "to.yaml")
+	if err := os.WriteFile(fromFile, []byte("secret: old\n"), 0o600); err != nil {
+		t.Fatalf("write from.yaml: %v", err)
+	}
+	if err := os.WriteFile(toFile, []byte("secret: new\n"), 0o600); err != nil {
+		t.Fatalf("write to.yaml: %v", err)
+	}
+
+	t.Run("flag_value_dash_h", func(t *testing.T) {
+		cmd := exec.Command(bin, "--color", "never", "-o", "compact", "--mask-path", "secret", "--mask-placeholder", "-h", fromFile, toFile)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected exit 0, got %v\noutput: %s", err, out)
+		}
+		got := string(out)
+		if strings.Contains(got, "Usage:") {
+			t.Fatalf("flag value '-h' was hijacked as --help:\n%s", got)
+		}
+		if !strings.Contains(got, "-h") || !strings.Contains(got, "secret") {
+			t.Errorf("expected diff output with '-h' placeholder, got:\n%s", got)
+		}
+	})
+
+	t.Run("flag_value_dash_V", func(t *testing.T) {
+		cmd := exec.Command(bin, "--color", "never", "-o", "compact", "--mask-path", "secret", "--mask-placeholder", "-V", fromFile, toFile)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected exit 0, got %v\noutput: %s", err, out)
+		}
+		got := string(out)
+		if strings.Contains(got, "diffyml version") {
+			t.Fatalf("flag value '-V' was hijacked as --version:\n%s", got)
+		}
+		if !strings.Contains(got, "-V") || !strings.Contains(got, "secret") {
+			t.Errorf("expected diff output with '-V' placeholder, got:\n%s", got)
+		}
+	})
+
+	t.Run("flag_value_double_dash_version", func(t *testing.T) {
+		cmd := exec.Command(bin, "--color", "never", "-o", "compact", "--filter", "--version", fromFile, toFile)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected exit 0, got %v\noutput: %s", err, out)
+		}
+		got := string(out)
+		if strings.Contains(got, "diffyml version") {
+			t.Fatalf("flag value '--version' was hijacked as --version:\n%s", got)
+		}
+	})
+
+	t.Run("positional_after_double_dash_V", func(t *testing.T) {
+		cmd := exec.Command(bin, "--", "-V", toFile)
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if strings.Contains(got, "diffyml version") {
+			t.Fatalf("positional '-V' after '--' was hijacked as --version:\n%s", got)
+		}
+		if err == nil {
+			t.Fatalf("expected non-zero exit for missing file '-V', got exit 0:\n%s", got)
+		}
+	})
+
+	t.Run("positional_after_double_dash_h", func(t *testing.T) {
+		cmd := exec.Command(bin, "--", "-h", toFile)
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if strings.Contains(got, "Usage:") {
+			t.Fatalf("positional '-h' after '--' was hijacked as --help:\n%s", got)
+		}
+		if err == nil {
+			t.Fatalf("expected non-zero exit for missing file '-h', got exit 0:\n%s", got)
+		}
+	})
 }

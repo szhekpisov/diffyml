@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -3161,5 +3163,309 @@ func TestDiffDescription_WithDocumentName(t *testing.T) {
 	desc := diffDescription(diff)
 	if !strings.Contains(desc, "(apps/v1/Deployment/web)") {
 		t.Errorf("expected document name in description, got: %q", desc)
+	}
+}
+
+// Regression: JSONPatchFormatter must emit valid RFC 6902 operations with
+// numeric array indices (or "-") when diffing identifier-matched lists, so
+// applying the generated patch transforms the source document into the target.
+func TestJSONPatchFormatter_NamedList_RFC6902RoundTrip(t *testing.T) {
+	tests := []struct {
+		name string
+		from string
+		to   string
+	}{
+		{
+			name: "modify_item_field",
+			from: "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.26\n",
+		},
+		{
+			name: "remove_item",
+			from: "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n    - name: sidecar\n      image: busybox:1.36\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n",
+		},
+		{
+			name: "add_item",
+			from: "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n    - name: metrics\n      image: prom:1.0\n",
+		},
+		{
+			name: "modify_remove_and_add",
+			from: "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n    - name: sidecar\n      image: busybox:1.36\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.26\n    - name: metrics\n      image: prom:1.0\n",
+		},
+		{
+			name: "remove_first_and_modify_second_item",
+			from: "spec:\n  containers:\n    - name: sidecar\n      image: busybox:1.36\n    - name: nginx\n      image: nginx:1.25\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.26\n    - name: metrics\n      image: prom:1.0\n",
+		},
+		{
+			name: "nested_named_list_and_map_key_add",
+			from: "spec:\n  containers:\n    - name: nginx\n      env:\n        - name: OLD\n          value: \"1\"\n        - name: KEEP\n          value: a\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      tty: true\n      env:\n        - name: KEEP\n          value: b\n        - name: NEW\n          value: \"2\"\n",
+		},
+		{
+			name: "positional_multiple_removals_descending",
+			from: "items:\n  - a\n  - b\n  - c\n  - d\n",
+			to:   "items:\n  - a\n",
+		},
+		{
+			name: "root_sequence_single_segment_patch_path",
+			from: "- name: a\n- name: b\n",
+			to:   "- name: a\n- name: c\n",
+		},
+		{
+			name: "single_key_list_item_not_expanded_as_map_key",
+			from: "items:\n  - name: keep\n  - name: drop\n",
+			to:   "items:\n  - name: keep\n  - name: addme\n",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			diffs, err := Compare([]byte(tc.from), []byte(tc.to), nil)
+			if err != nil {
+				t.Fatalf("Compare() failed: %v", err)
+			}
+
+			patchStr := (&JSONPatchFormatter{}).Format(diffs, DefaultFormatOptions())
+			var ops []map[string]any
+			if err = json.Unmarshal([]byte(patchStr), &ops); err != nil {
+				t.Fatalf("patch is not valid JSON: %v\npatch: %s", err, patchStr)
+			}
+
+			fromDoc := yamlToJSONValue(t, tc.from)
+			wantDoc := yamlToJSONValue(t, tc.to)
+
+			gotDoc, err := applyRFC6902Patch(fromDoc, ops)
+			if err != nil {
+				t.Fatalf("applying RFC 6902 patch failed: %v\npatch:\n%s", err, patchStr)
+			}
+			if !reflect.DeepEqual(gotDoc, wantDoc) {
+				t.Errorf("patched document mismatch\npatch:\n%s\ngot:  %#v\nwant: %#v", patchStr, gotDoc, wantDoc)
+			}
+		})
+	}
+}
+
+// TestBuildJSONPatchOps_Ordering pins phase assignment and tie-breaking in
+// buildJSONPatchOps (map ops & replaces before array removals, array removals
+// descending by depth/index, array additions last).
+func TestBuildJSONPatchOps_Ordering(t *testing.T) {
+	diffs := []Difference{
+		{Path: DiffPath{"items", "-"}, Type: DiffAdded, To: "appended"},
+		{Path: DiffPath{"items", "2"}, Type: DiffAdded, To: "indexed-add"},
+		{Path: DiffPath{"a"}, Type: DiffRemoved, From: "old-a"},
+		{Path: DiffPath{"b"}, Type: DiffAdded, To: "new-b"},
+		{Path: DiffPath{"items", "0"}, Type: DiffModified, From: "x", To: "x2"},
+		{Path: DiffPath{"items", "1"}, Type: DiffModified, From: "y", To: "y2"},
+		{Path: DiffPath{"items", "0"}, Type: DiffRemoved, From: "r0"},
+		{Path: DiffPath{"items", "2"}, Type: DiffRemoved, From: "r2"},
+		{Path: DiffPath{"items", "0", "sub", "0"}, Type: DiffRemoved, From: "nested-r0"},
+	}
+
+	out := (&JSONPatchFormatter{}).Format(diffs, DefaultFormatOptions())
+	var ops []map[string]any
+	if err := json.Unmarshal([]byte(out), &ops); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+
+	gotOrder := make([]string, len(ops))
+	for i, op := range ops {
+		gotOrder[i] = fmt.Sprintf("%s %s", op["op"], op["path"])
+	}
+	wantOrder := []string{
+		"remove /a",
+		"add /b",
+		"replace /items/0",
+		"replace /items/1",
+		"remove /items/0/sub/0",
+		"remove /items/2",
+		"remove /items/0",
+		"add /items/-",
+		"add /items/2",
+	}
+	if !reflect.DeepEqual(gotOrder, wantOrder) {
+		t.Errorf("JSON Patch op ordering mismatch\ngot:  %v\nwant: %v", gotOrder, wantOrder)
+	}
+}
+
+func yamlToJSONValue(t *testing.T, yml string) any {
+	t.Helper()
+	docs, err := ParseWithOrder([]byte(yml))
+	if err != nil || len(docs) != 1 {
+		t.Fatalf("ParseWithOrder failed (len=%d, err=%v)", len(docs), err)
+	}
+	b, err := json.Marshal(jsonPrepareValue(docs[0]))
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	var out any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	return out
+}
+
+func unescapeJSONPointerToken(tok string) string {
+	tok = strings.ReplaceAll(tok, "~1", "/")
+	return strings.ReplaceAll(tok, "~0", "~")
+}
+
+func parseJSONPointer(ptr string) ([]string, error) {
+	if ptr == "" {
+		return nil, nil
+	}
+	if !strings.HasPrefix(ptr, "/") {
+		return nil, fmt.Errorf("invalid JSON pointer %q: must start with '/'", ptr)
+	}
+	raw := strings.Split(ptr[1:], "/")
+	tokens := make([]string, len(raw))
+	for i, tok := range raw {
+		tokens[i] = unescapeJSONPointerToken(tok)
+	}
+	return tokens, nil
+}
+
+// applyRFC6902Patch applies a subset of RFC 6902 (add/remove/replace) strictly
+// enforcing RFC 6901 array index rules.
+func applyRFC6902Patch(doc any, ops []map[string]any) (any, error) {
+	for i, opObj := range ops {
+		op, _ := opObj["op"].(string)
+		ptr, _ := opObj["path"].(string)
+		tokens, err := parseJSONPointer(ptr)
+		if err != nil {
+			return nil, fmt.Errorf("op[%d]: %w", i, err)
+		}
+		if len(tokens) == 0 {
+			if op == "replace" || op == "add" {
+				doc = opObj["value"]
+				continue
+			}
+			return nil, fmt.Errorf("op[%d]: cannot remove root document", i)
+		}
+
+		parent, err := resolveJSONPointerParent(doc, tokens[:len(tokens)-1])
+		if err != nil {
+			return nil, fmt.Errorf("op[%d] (%s %s): %w", i, op, ptr, err)
+		}
+		last := tokens[len(tokens)-1]
+
+		switch container := parent.(type) {
+		case map[string]any:
+			switch op {
+			case "add":
+				container[last] = opObj["value"]
+			case "replace":
+				if _, exists := container[last]; !exists {
+					return nil, fmt.Errorf("op[%d]: key %q not found for replace", i, last)
+				}
+				container[last] = opObj["value"]
+			case "remove":
+				if _, exists := container[last]; !exists {
+					return nil, fmt.Errorf("op[%d]: key %q not found for remove", i, last)
+				}
+				delete(container, last)
+			default:
+				return nil, fmt.Errorf("op[%d]: unsupported op %q", i, op)
+			}
+		case []any:
+			updated, err := applyArrayPatchOp(container, op, last, opObj["value"])
+			if err != nil {
+				return nil, fmt.Errorf("op[%d] (%s %s): %w", i, op, ptr, err)
+			}
+			if err := setJSONPointerValue(&doc, tokens[:len(tokens)-1], updated); err != nil {
+				return nil, fmt.Errorf("op[%d]: %w", i, err)
+			}
+		default:
+			return nil, fmt.Errorf("op[%d] (%s %s): parent is %T, not object or array", i, op, ptr, parent)
+		}
+	}
+	return doc, nil
+}
+
+func resolveJSONPointerParent(doc any, tokens []string) (any, error) {
+	cur := doc
+	for _, tok := range tokens {
+		switch c := cur.(type) {
+		case map[string]any:
+			next, ok := c[tok]
+			if !ok {
+				return nil, fmt.Errorf("key %q not found", tok)
+			}
+			cur = next
+		case []any:
+			idx, err := strconv.Atoi(tok)
+			if err != nil || idx < 0 || idx >= len(c) {
+				return nil, fmt.Errorf("invalid array index %q (len=%d)", tok, len(c))
+			}
+			cur = c[idx]
+		default:
+			return nil, fmt.Errorf("cannot traverse %T at %q", cur, tok)
+		}
+	}
+	return cur, nil
+}
+
+func setJSONPointerValue(root *any, tokens []string, val any) error {
+	if len(tokens) == 0 {
+		*root = val
+		return nil
+	}
+	parent, err := resolveJSONPointerParent(*root, tokens[:len(tokens)-1])
+	if err != nil {
+		return err
+	}
+	last := tokens[len(tokens)-1]
+	switch c := parent.(type) {
+	case map[string]any:
+		c[last] = val
+		return nil
+	case []any:
+		idx, err := strconv.Atoi(last)
+		if err != nil || idx < 0 || idx >= len(c) {
+			return fmt.Errorf("invalid array index %q", last)
+		}
+		c[idx] = val
+		return nil
+	default:
+		return fmt.Errorf("cannot assign into %T", parent)
+	}
+}
+
+func applyArrayPatchOp(arr []any, op, tok string, val any) ([]any, error) {
+	switch op {
+	case "add":
+		if tok == "-" {
+			return append(arr, val), nil
+		}
+		idx, err := strconv.Atoi(tok)
+		if err != nil || idx < 0 || idx > len(arr) {
+			return nil, fmt.Errorf("invalid array add index %q (len=%d)", tok, len(arr))
+		}
+		out := make([]any, 0, len(arr)+1)
+		out = append(out, arr[:idx]...)
+		out = append(out, val)
+		out = append(out, arr[idx:]...)
+		return out, nil
+	case "replace":
+		idx, err := strconv.Atoi(tok)
+		if err != nil || idx < 0 || idx >= len(arr) {
+			return nil, fmt.Errorf("invalid array replace index %q (len=%d)", tok, len(arr))
+		}
+		arr[idx] = val
+		return arr, nil
+	case "remove":
+		idx, err := strconv.Atoi(tok)
+		if err != nil || idx < 0 || idx >= len(arr) {
+			return nil, fmt.Errorf("invalid array remove index %q (len=%d)", tok, len(arr))
+		}
+		out := make([]any, 0, len(arr)-1)
+		out = append(out, arr[:idx]...)
+		out = append(out, arr[idx+1:]...)
+		return out, nil
+	default:
+		return nil, fmt.Errorf("unsupported op %q", op)
 	}
 }

@@ -198,6 +198,43 @@ func (c *CLIConfig) initFlags() {
 	c.fs.BoolVar(&c.ShowHelp, "help", c.ShowHelp, "show help")
 }
 
+// CheckEarlyExitFlag scans args for -V/--version/-version or -h/--help/-help,
+// stopping at "--" and skipping values of known non-boolean flags so flag
+// values (e.g. "--mask-placeholder -h") and positional arguments after "--"
+// are not misread as help or version flags. Version takes precedence over help.
+func (c *CLIConfig) CheckEarlyExitFlag(args []string) (showVersion, showHelp bool) {
+	skip := false
+	for i, arg := range args {
+		if skip {
+			skip = false
+			continue
+		}
+		if arg == "--" {
+			break
+		}
+		if !strings.HasPrefix(arg, "-") {
+			continue
+		}
+		if arg == "-V" || arg == "--version" || arg == "-version" {
+			showVersion = true
+			continue
+		}
+		if arg == "-h" || arg == "--help" || arg == "-help" {
+			showHelp = true
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		name, _, hasEq := strings.Cut(name, "=")
+		if f := c.fs.Lookup(name); f != nil && !hasEq && !isBoolFlag(f) && i+1 < len(args) {
+			skip = true
+		}
+	}
+	if showVersion {
+		return true, false
+	}
+	return false, showHelp
+}
+
 // ParseArgs parses command-line arguments.
 // Expects at least two non-flag arguments: <from> and <to> files,
 // or 7-9 positional arguments for GIT_EXTERNAL_DIFF mode.
@@ -768,7 +805,11 @@ func emitSummary(
 		fmt.Fprintf(rc.Stderr, "Warning: AI summary unavailable: %v\n", err)
 		return
 	}
-	fmt.Fprint(rc.Stdout, diffyml.FormatSummaryOutput(summary, formatOpts))
+	summaryWriter := rc.Stdout
+	if cfg.Output == "json" || cfg.Output == "json-patch" {
+		summaryWriter = rc.Stderr
+	}
+	fmt.Fprint(summaryWriter, diffyml.FormatSummaryOutput(summary, formatOpts))
 }
 
 // runComparison performs the compare, filter, format, and optional AI summary for a single file pair.

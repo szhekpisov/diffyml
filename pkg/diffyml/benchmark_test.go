@@ -495,6 +495,30 @@ func BenchmarkCompareSequences_Unordered(b *testing.B) {
 	}
 }
 
+// BenchmarkCompareSequences_Unordered_Reversed tracks worst-case unordered
+// sequence matching scaling (reversed order + 1 modified item) where naive
+// pairwise scanning degrades quadratically.
+func BenchmarkCompareSequences_Unordered_Reversed(b *testing.B) {
+	sizes := []int{100, 1000, 4000}
+
+	for _, n := range sizes {
+		from := buildScalarSequenceNode(n)
+		to := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: make([]*yaml.Node, n)}
+		for i := 0; i < n-1; i++ {
+			to.Content[i] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("item-%d", n-1-i)}
+		}
+		to.Content[n-1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "item-changed"}
+
+		b.Run(fmt.Sprintf("%d", n), func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				newDocComparator(&Options{IgnoreOrderChanges: true}, nil).compareSequenceNodesUnordered(DiffPath{"items"}, from, to)
+			}
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Benchmarks: K8s multi-document comparison
 // ---------------------------------------------------------------------------

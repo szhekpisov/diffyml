@@ -640,3 +640,46 @@ func TestRun_DetailedWithSummaryOutputNotDeferred(t *testing.T) {
 		t.Error("expected detailed diff output to be written even with --summary, but output is empty or missing")
 	}
 }
+
+// Regression: combining --summary with machine-readable JSON output formats
+// must keep stdout valid JSON (summary must not be appended as raw text onto
+// stdout after the JSON array).
+func TestRun_WithSummary_JSONStdoutRemainsValidJSON(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		fmt.Fprint(w, `{"content":[{"type":"text","text":"Key value changed."}]}`)
+	}))
+	defer server.Close()
+
+	for _, format := range []string{"json", "json-patch"} {
+		t.Run(format, func(t *testing.T) {
+			cfg := NewCLIConfig()
+			cfg.Output = format
+			cfg.Summary = true
+			cfg.Color = "never"
+
+			rc := NewRunConfig()
+			var stdout, stderr strings.Builder
+			rc.Stdout = &stdout
+			rc.Stderr = &stderr
+			rc.FromContent = []byte("key: value1\n")
+			rc.ToContent = []byte("key: value2\n")
+			rc.SummaryAPIURL = server.URL
+
+			result := Run(cfg, rc)
+			if result.Err != nil {
+				t.Fatalf("unexpected error: %v", result.Err)
+			}
+
+			var parsed any
+			if err := json.Unmarshal([]byte(stdout.String()), &parsed); err != nil {
+				t.Errorf("stdout is not valid JSON when using -o %s --summary: %v\nstdout:\n%s", format, err, stdout.String())
+			}
+			if !strings.Contains(stdout.String()+stderr.String(), "Key value changed.") {
+				t.Errorf("expected summary text to be emitted (on stderr or structured field), got stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+		})
+	}
+}

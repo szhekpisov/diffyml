@@ -576,23 +576,73 @@ func iotaIndices(n int) []int {
 	return idxs
 }
 
+// scalarMatchKey returns a comparable Go map key for n when n resolves to a
+// scalar or null that can be matched in O(1) via hash lookup under opts.
+// Returns (nil, false) for containers or JSON-like strings when
+// opts.FormatStrings is enabled.
+func scalarMatchKey(n *yaml.Node, opts *Options) (any, bool) {
+	if isNullNode(n) {
+		return nil, true
+	}
+	n = resolveNode(n)
+	if n.Kind != yaml.ScalarNode {
+		return nil, false
+	}
+	val := resolveScalar(n)
+	if s, ok := val.(string); ok {
+		if opts != nil {
+			if opts.FormatStrings && couldBeJSON(strings.TrimSpace(s)) {
+				return nil, false
+			}
+			if opts.IgnoreWhitespaceChanges {
+				return strings.TrimSpace(s), true
+			}
+		}
+		return s, true
+	}
+	return val, true
+}
+
 // matchUnorderedIndices finds exact matches between from[fromIdxs] and
-// to[toIdxs] using cycle-safe node-level deep equality.
+// to[toIdxs] using O(1) hash bucketing for comparable scalars/nulls and
+// cycle-safe node-level deep equality for containers and JSON-formatted strings.
 // fromMatch[fi] holds the matched position in toIdxs (tj), or -1 if unmatched;
 // toMatched[tj] reports whether toIdxs[tj] was claimed by a match.
 func matchUnorderedIndices(from, to []*yaml.Node, fromIdxs, toIdxs []int, opts *Options) (fromMatch []int, toMatched []bool) {
 	fromMatch = make([]int, len(fromIdxs))
 	toMatched = make([]bool, len(toIdxs))
 
+	var scalarBuckets map[any][]int
+	var complexTo []int
+	for tj, toIdx := range toIdxs {
+		if key, ok := scalarMatchKey(to[toIdx], opts); ok {
+			if scalarBuckets == nil {
+				scalarBuckets = make(map[any][]int)
+			}
+			scalarBuckets[key] = append(scalarBuckets[key], tj)
+		} else {
+			complexTo = append(complexTo, tj)
+		}
+	}
+
 	var eqVisited nodeVisitedSet
 	for fi, fromIdx := range fromIdxs {
 		fromMatch[fi] = -1
-		for tj, toIdx := range toIdxs {
+		if key, ok := scalarMatchKey(from[fromIdx], opts); ok {
+			if bucket := scalarBuckets[key]; len(bucket) > 0 {
+				tj := bucket[0]
+				scalarBuckets[key] = bucket[1:]
+				fromMatch[fi] = tj
+				toMatched[tj] = true
+			}
+			continue
+		}
+		for _, tj := range complexTo {
 			if toMatched[tj] {
 				continue
 			}
 			eqVisited.reset()
-			if eqVisited.equalNodes(from[fromIdx], to[toIdx], opts) {
+			if eqVisited.equalNodes(from[fromIdx], to[toIdxs[tj]], opts) {
 				fromMatch[fi] = tj
 				toMatched[tj] = true
 				break
@@ -741,19 +791,29 @@ func (c *docComparator) compareSequenceNodesByIdentifier(path DiffPath, fromN, t
 		if id == nil {
 			continue
 		}
-		fromItem := from[fromIdx.byID[id]]
+		fromPos := fromIdx.byID[id]
+		fromItem := from[fromPos]
 		toPos, ok := toIdx.byID[id]
 		if !ok {
 			diffs = append(diffs, Difference{
-				Path: path,
-				Type: DiffRemoved,
-				From: nodeToInterfaceWithBudget(fromItem, c.cycles.budget),
-				To:   nil,
+				Path:      path,
+				patchPath: path.Append(strconv.Itoa(fromPos)),
+				Type:      DiffRemoved,
+				From:      nodeToInterfaceWithBudget(fromItem, c.cycles.budget),
+				To:        nil,
 			})
 			continue
 		}
 		childPath := path.Append(sprintIdentifier(id))
-		diffs = append(diffs, c.compareNodes(childPath, fromItem, to[toPos])...)
+		childDiffs := c.compareNodes(childPath, fromItem, to[toPos])
+		idxSeg := strconv.Itoa(fromPos)
+		for j := range childDiffs {
+			if childDiffs[j].patchPath == nil {
+				childDiffs[j].patchPath = slices.Clone(childDiffs[j].Path)
+			}
+			childDiffs[j].patchPath[len(path)] = idxSeg
+		}
+		diffs = append(diffs, childDiffs...)
 	}
 
 	// Added items (unmatched identifier on the to side), preserving to-side order.
@@ -763,10 +823,11 @@ func (c *docComparator) compareSequenceNodesByIdentifier(path DiffPath, fromN, t
 		}
 		if _, inFrom := fromIdx.byID[id]; !inFrom {
 			diffs = append(diffs, Difference{
-				Path: path,
-				Type: DiffAdded,
-				From: nil,
-				To:   nodeToInterfaceWithBudget(to[i], c.cycles.budget),
+				Path:      path,
+				patchPath: path.Append("-"),
+				Type:      DiffAdded,
+				From:      nil,
+				To:        nodeToInterfaceWithBudget(to[i], c.cycles.budget),
 			})
 		}
 	}

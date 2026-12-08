@@ -292,7 +292,7 @@ export KUBECTL_EXTERNAL_DIFF="diffyml --omit-header --set-exit-code"
 
 ## Features
 
-- **7 output formats** — detailed, compact, brief, GitHub, GitLab, Gitea, JSON
+- **8 output formats** — detailed, compact, brief, GitHub, GitLab, Gitea, JSON, JSON Patch
 - **Path filtering** — include/exclude paths with exact match or regex
 - **Remote files** — compare directly from HTTP/HTTPS URLs
 - **Certificate inspection** — inspects and compares embedded x509 certificates
@@ -321,6 +321,7 @@ diffyml [flags] <from> <to>
 | gitlab | `-o gitlab` | GitLab CI annotations |
 | gitea | `-o gitea` | Gitea CI annotations |
 | json | `-o json` | Machine-readable — piping, scripting, CI |
+| json-patch | `-o json-patch` | RFC 6902 JSON Patch operations |
 
 ### CI Integration
 
@@ -385,7 +386,7 @@ diffyml --detect-kubernetes=false file1.yaml file2.yaml
 
 ### Directory Comparison
 
-diffyml accepts two directories as positional arguments. It recursively discovers all regular files in each directory (regardless of extension), matches them by relative path, and shows aggregated differences. Files that cannot be parsed as YAML are silently skipped.
+diffyml accepts two directories as positional arguments. It recursively discovers all regular files in each directory (regardless of extension), matches them by relative path, and shows aggregated differences. Files that cannot be parsed as YAML report an error to stderr while remaining files continue to be compared.
 
 This makes diffyml a drop-in `KUBECTL_EXTERNAL_DIFF` provider — kubectl passes two temporary directories containing extensionless temp files (e.g. `apps.v1.Deployment.default.nginx`), and diffyml discovers them automatically:
 
@@ -580,7 +581,7 @@ Available environment variables: `DIFFYML_COLOR_ADDED`, `DIFFYML_COLOR_REMOVED`,
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <style>` | Output style: `detailed`, `compact`, `brief`, `github`, `gitlab`, `gitea`, `json` (default `detailed`) |
+| `-o, --output <style>` | Output style: `detailed`, `compact`, `brief`, `github`, `gitlab`, `gitea`, `json`, `json-patch` (default `detailed`) |
 | `-c, --color <mode>` | Color usage: `always`, `never`, `auto` (default `auto`) |
 | `-t, --truecolor <mode>` | True color (24-bit): `always`, `never`, `auto` (default `auto`) |
 **Comparison**
@@ -607,6 +608,18 @@ Available environment variables: `DIFFYML_COLOR_ADDED`, `DIFFYML_COLOR_REMOVED`,
 | `--filter-regexp <pattern>` | Filter using regular expressions (repeatable) |
 | `--exclude-regexp <pattern>` | Exclude using regular expressions (repeatable) |
 | `--additional-identifier <field>` | Additional field for list item identification |
+
+**Neat Mode**
+
+| Flag | Description |
+|------|-------------|
+| `--neat` | Exclude well-known noisy K8s/Helm/ArgoCD/Flux paths |
+| `--no-neat-helm` | With `--neat`: keep Helm-injected paths |
+| `--no-neat-argocd` | With `--neat`: keep ArgoCD-injected paths |
+| `--no-neat-flux` | With `--neat`: keep Flux-injected paths |
+| `--no-neat-status` | With `--neat`: keep `.status` subtree and `spec.nodeName` |
+| `--neat-explain` | Print neat exclude regexes that fired (to stderr) |
+| `--neat-strip-path <pattern>` | Additional regex appended to the neat bundle (requires `--neat`; repeatable) |
 
 **Sensitive Value Masking**
 

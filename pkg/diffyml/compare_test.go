@@ -3304,3 +3304,29 @@ host:
 		t.Errorf("expected 99 -> 100, got %v -> %v", diffs[0].From, diffs[0].To)
 	}
 }
+
+func TestCompare_IgnoreOrder_ScalarOptions(t *testing.T) {
+	t.Run("ignore_whitespace", func(t *testing.T) {
+		from := yml("items:\n  - \" alpha \"\n  - \"beta\"\n")
+		to := yml("items:\n  - \"beta \"\n  - \"alpha\"\n")
+		diffs, err := compare(from, to, &diffyml.Options{IgnoreOrderChanges: true, IgnoreWhitespaceChanges: true})
+		if err != nil {
+			t.Fatalf("compare() failed: %v", err)
+		}
+		if len(diffs) != 0 {
+			t.Errorf("expected 0 diffs, got %+v", diffs)
+		}
+	})
+
+	t.Run("format_strings_json", func(t *testing.T) {
+		from := yml("items:\n  - '{\"a\":1,\"b\":2}'\n  - plain\n")
+		to := yml("items:\n  - plain\n  - '{\"b\": 2, \"a\": 1}'\n")
+		diffs, err := compare(from, to, &diffyml.Options{IgnoreOrderChanges: true, FormatStrings: true})
+		if err != nil {
+			t.Fatalf("compare() failed: %v", err)
+		}
+		if len(diffs) != 0 {
+			t.Errorf("expected 0 diffs for canonically equal JSON strings, got %+v", diffs)
+		}
+	})
+}

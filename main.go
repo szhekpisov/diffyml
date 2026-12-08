@@ -21,20 +21,14 @@ func formatVersion() string {
 func main() {
 	cfg := cli.NewCLIConfig()
 
-	// Check for version flag first
-	for _, arg := range os.Args[1:] {
-		if arg == "-V" || arg == "--version" || arg == "-version" {
-			_, _ = os.Stdout.WriteString(formatVersion())
-			os.Exit(0)
-		}
+	showVersion, showHelp := cfg.CheckEarlyExitFlag(os.Args[1:])
+	if showVersion {
+		_, _ = os.Stdout.WriteString(formatVersion())
+		os.Exit(0)
 	}
-
-	// Check for help flag
-	for _, arg := range os.Args[1:] {
-		if arg == "-h" || arg == "--help" || arg == "-help" {
-			_, _ = os.Stdout.WriteString(cfg.Usage())
-			os.Exit(0)
-		}
+	if showHelp {
+		_, _ = os.Stdout.WriteString(cfg.Usage())
+		os.Exit(0)
 	}
 
 	if err := cfg.ParseArgs(os.Args[1:]); err != nil {

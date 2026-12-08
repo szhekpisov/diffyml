@@ -6,11 +6,13 @@
 package diffyml
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -905,17 +907,30 @@ func expandMapKeyDiff(diff Difference) Difference {
 	return diff
 }
 
-// buildJSONPatchOp converts a Difference to an RFC 6902 operation struct.
-// Returns nil for DiffOrderChanged.
+// resolvedPatchDiff prepares a Difference for RFC 6902 emission, substituting
+// patchPath when populated by identifier-matched sequence comparison and
+// expanding parent-path map-key wrappers only when the diff is not already
+// targeting a specific sequence slot.
+func resolvedPatchDiff(diff Difference) Difference {
+	if len(diff.patchPath) > 0 {
+		isListSlot := len(diff.patchPath) > len(diff.Path)
+		diff.Path = diff.patchPath
+		if isListSlot {
+			return diff
+		}
+	}
+	return expandMapKeyDiff(diff)
+}
+
+// buildJSONPatchOp converts a resolved Difference to an RFC 6902 operation struct.
+// Returns nil for DiffOrderChanged and DiffUnchanged.
 func buildJSONPatchOp(diff Difference) any {
 	op := rfc6902OpName(diff.Type)
 	if op == "" {
 		return nil
 	}
 
-	// Expand parent-path map-key diffs to child-path diffs.
-	diff = expandMapKeyDiff(diff)
-
+	diff = resolvedPatchDiff(diff)
 	pointer := buildJSONPatchPath(diff)
 
 	if diff.Type == DiffRemoved {
@@ -929,15 +944,63 @@ func buildJSONPatchOp(diff Difference) any {
 	}
 }
 
+const (
+	patchPhaseDefault     = iota // replace & map-key ops (run on original indices)
+	patchPhaseArrayRemove        // array-element removals (run descending by depth & index)
+	patchPhaseArrayAdd           // array-element additions (run after removals)
+)
+
+type orderedPatchOp struct {
+	op       any
+	phase    int
+	depth    int
+	arrayIdx int
+}
+
+// buildJSONPatchOps builds RFC 6902 operations in index-safe application order:
+// modifications and map-key ops first (operating on original indices), then
+// array-element removals in descending index order (deeper paths first), then
+// array-element additions.
+func buildJSONPatchOps(diffs []Difference) []any {
+	entries := make([]orderedPatchOp, 0, len(diffs))
+	for _, diff := range diffs {
+		op := buildJSONPatchOp(diff)
+		if op == nil {
+			continue
+		}
+		resolved := resolvedPatchDiff(diff)
+		entry := orderedPatchOp{op: op}
+		if !resolved.Path.IsBareDocIndex() {
+			last := resolved.Path.Last()
+			if diff.Type == DiffRemoved && resolved.Path.HasNumericLast() {
+				entry.phase = patchPhaseArrayRemove
+				entry.depth = len(resolved.Path)
+				entry.arrayIdx, _ = strconv.Atoi(last)
+			} else if diff.Type == DiffAdded && (last == "-" || resolved.Path.HasNumericLast()) {
+				entry.phase = patchPhaseArrayAdd
+			}
+		}
+		entries = append(entries, entry)
+	}
+
+	slices.SortStableFunc(entries, func(a, b orderedPatchOp) int {
+		return cmp.Or(
+			cmp.Compare(a.phase, b.phase),
+			cmp.Compare(b.depth, a.depth),
+			cmp.Compare(b.arrayIdx, a.arrayIdx),
+		)
+	})
+
+	ops := make([]any, len(entries))
+	for i, e := range entries {
+		ops[i] = e.op
+	}
+	return ops
+}
+
 // Format renders differences as an RFC 6902 JSON Patch array.
 func (f *JSONPatchFormatter) Format(diffs []Difference, _ *FormatOptions) string {
-	ops := make([]any, 0, len(diffs))
-	for _, diff := range diffs {
-		if op := buildJSONPatchOp(diff); op != nil {
-			ops = append(ops, op)
-		}
-	}
-	return jsonMarshalIndent(ops)
+	return jsonMarshalIndent(buildJSONPatchOps(diffs))
 }
 
 // FormatAll renders all diff groups as file-grouped JSON Patch arrays for directory mode.
@@ -945,12 +1008,7 @@ func (f *JSONPatchFormatter) Format(diffs []Difference, _ *FormatOptions) string
 func (f *JSONPatchFormatter) FormatAll(groups []DiffGroup, _ *FormatOptions) string {
 	result := make([]jsonPatchDirGroup, 0, len(groups))
 	for _, group := range groups {
-		ops := make([]any, 0, len(group.Diffs))
-		for _, diff := range group.Diffs {
-			if op := buildJSONPatchOp(diff); op != nil {
-				ops = append(ops, op)
-			}
-		}
+		ops := buildJSONPatchOps(group.Diffs)
 		if len(ops) > 0 {
 			result = append(result, jsonPatchDirGroup{
 				File:  group.FilePath,

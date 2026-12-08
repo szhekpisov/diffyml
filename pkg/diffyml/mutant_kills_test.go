@@ -1311,3 +1311,45 @@ func TestSerializeValue_SliceContainingOrderedMapPreservesOrder(t *testing.T) {
 		t.Errorf("SerializeValue([]any{*OrderedMap}) = %q, want %q", got, want)
 	}
 }
+
+// TestScalarMatchKey pins every return branch of scalarMatchKey directly
+// because returning ok=false falls back to equalNodes (behaviorally equivalent
+// at the Compare level).
+func TestScalarMatchKey(t *testing.T) {
+	strNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: " hello "}
+	intNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "42"}
+	nullNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+	jsonNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: `{"a":1}`}
+	paddedJSONNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ` {"a":1} `}
+	aliasToInt := &yaml.Node{Kind: yaml.AliasNode, Alias: intNode}
+	mapNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+
+	tests := []struct {
+		name    string
+		node    *yaml.Node
+		opts    *Options
+		wantKey any
+		wantOK  bool
+	}{
+		{"nil_node", nil, nil, nil, true},
+		{"null_scalar", nullNode, nil, nil, true},
+		{"alias_to_scalar", aliasToInt, nil, 42, true},
+		{"mapping_container", mapNode, nil, nil, false},
+		{"plain_string", strNode, nil, " hello ", true},
+		{"int_scalar", intNode, nil, 42, true},
+		{"ignore_whitespace", strNode, &Options{IgnoreWhitespaceChanges: true}, "hello", true},
+		{"format_strings_plain", strNode, &Options{FormatStrings: true}, " hello ", true},
+		{"format_strings_json", jsonNode, &Options{FormatStrings: true}, nil, false},
+		{"format_strings_padded_json", paddedJSONNode, &Options{FormatStrings: true}, nil, false},
+		{"no_format_strings_json", jsonNode, &Options{FormatStrings: false}, `{"a":1}`, true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotKey, gotOK := scalarMatchKey(tc.node, tc.opts)
+			if gotOK != tc.wantOK || gotKey != tc.wantKey {
+				t.Errorf("scalarMatchKey() = (%#v, %v), want (%#v, %v)", gotKey, gotOK, tc.wantKey, tc.wantOK)
+			}
+		})
+	}
+}

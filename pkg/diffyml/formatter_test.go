@@ -3195,6 +3195,31 @@ func TestJSONPatchFormatter_NamedList_RFC6902RoundTrip(t *testing.T) {
 			from: "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.25\n    - name: sidecar\n      image: busybox:1.36\n",
 			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.26\n    - name: metrics\n      image: prom:1.0\n",
 		},
+		{
+			name: "remove_first_and_modify_second_item",
+			from: "spec:\n  containers:\n    - name: sidecar\n      image: busybox:1.36\n    - name: nginx\n      image: nginx:1.25\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      image: nginx:1.26\n    - name: metrics\n      image: prom:1.0\n",
+		},
+		{
+			name: "nested_named_list_and_map_key_add",
+			from: "spec:\n  containers:\n    - name: nginx\n      env:\n        - name: OLD\n          value: \"1\"\n        - name: KEEP\n          value: a\n",
+			to:   "spec:\n  containers:\n    - name: nginx\n      tty: true\n      env:\n        - name: KEEP\n          value: b\n        - name: NEW\n          value: \"2\"\n",
+		},
+		{
+			name: "positional_multiple_removals_descending",
+			from: "items:\n  - a\n  - b\n  - c\n  - d\n",
+			to:   "items:\n  - a\n",
+		},
+		{
+			name: "root_sequence_single_segment_patch_path",
+			from: "- name: a\n- name: b\n",
+			to:   "- name: a\n- name: c\n",
+		},
+		{
+			name: "single_key_list_item_not_expanded_as_map_key",
+			from: "items:\n  - name: keep\n  - name: drop\n",
+			to:   "items:\n  - name: keep\n  - name: addme\n",
+		},
 	}
 
 	for _, tc := range tests {
@@ -3221,6 +3246,48 @@ func TestJSONPatchFormatter_NamedList_RFC6902RoundTrip(t *testing.T) {
 				t.Errorf("patched document mismatch\npatch:\n%s\ngot:  %#v\nwant: %#v", patchStr, gotDoc, wantDoc)
 			}
 		})
+	}
+}
+
+// TestBuildJSONPatchOps_Ordering pins phase assignment and tie-breaking in
+// buildJSONPatchOps (map ops & replaces before array removals, array removals
+// descending by depth/index, array additions last).
+func TestBuildJSONPatchOps_Ordering(t *testing.T) {
+	diffs := []Difference{
+		{Path: DiffPath{"items", "-"}, Type: DiffAdded, To: "appended"},
+		{Path: DiffPath{"items", "2"}, Type: DiffAdded, To: "indexed-add"},
+		{Path: DiffPath{"a"}, Type: DiffRemoved, From: "old-a"},
+		{Path: DiffPath{"b"}, Type: DiffAdded, To: "new-b"},
+		{Path: DiffPath{"items", "0"}, Type: DiffModified, From: "x", To: "x2"},
+		{Path: DiffPath{"items", "1"}, Type: DiffModified, From: "y", To: "y2"},
+		{Path: DiffPath{"items", "0"}, Type: DiffRemoved, From: "r0"},
+		{Path: DiffPath{"items", "2"}, Type: DiffRemoved, From: "r2"},
+		{Path: DiffPath{"items", "0", "sub", "0"}, Type: DiffRemoved, From: "nested-r0"},
+	}
+
+	out := (&JSONPatchFormatter{}).Format(diffs, DefaultFormatOptions())
+	var ops []map[string]any
+	if err := json.Unmarshal([]byte(out), &ops); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, out)
+	}
+
+	gotOrder := make([]string, len(ops))
+	for i, op := range ops {
+		gotOrder[i] = fmt.Sprintf("%s %s", op["op"], op["path"])
+	}
+	wantOrder := []string{
+		"remove /a",
+		"add /b",
+		"replace /items/0",
+		"replace /items/1",
+		"remove /items/0/sub/0",
+		"remove /items/2",
+		"remove /items/0",
+		"add /items/-",
+		"add /items/2",
+	}
+	if !reflect.DeepEqual(gotOrder, wantOrder) {
+		t.Errorf("JSON Patch op ordering mismatch\ngot:  %v\nwant: %v", gotOrder, wantOrder)
 	}
 }
 

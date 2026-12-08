@@ -52,6 +52,10 @@ type Difference struct {
 	// emits raw collapsed values, so the walk records the container kind directly
 	// for isListEntryDiff. Unexported: only the inverse walk sets it.
 	listEntry bool
+	// patchPath overrides Path for RFC 6902 JSON Patch formatting when Path
+	// uses identifier segments (e.g. container name) or parent array paths for
+	// list items instead of numeric indices / "-". Unexported: nil means use Path.
+	patchPath DiffPath
 }
 
 // Options configures the comparison behavior.

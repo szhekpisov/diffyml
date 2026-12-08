@@ -54,7 +54,7 @@ host:
 			},
 		},
 		{
-			name: "explicit_key_after_merge_appears_duplicate",
+			name: "explicit_key_after_merge_wins_without_duplicate",
 			yaml: `
 base: &b
   a: 1
@@ -67,7 +67,7 @@ host:
 				Keys: []string{"base", "host"},
 				Values: map[string]any{
 					"base": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 2}},
-					"host": &OrderedMap{Keys: []string{"a", "b", "b"}, Values: map[string]any{"a": 1, "b": 99}},
+					"host": &OrderedMap{Keys: []string{"a", "b"}, Values: map[string]any{"a": 1, "b": 99}},
 				},
 			},
 		},
@@ -110,7 +110,7 @@ items:
 					"defaults": &OrderedMap{Keys: []string{"retries"}, Values: map[string]any{"retries": 3}},
 					"items": []any{
 						&OrderedMap{Keys: []string{"retries", "name"}, Values: map[string]any{"retries": 3, "name": "a"}},
-						&OrderedMap{Keys: []string{"retries", "name", "retries"}, Values: map[string]any{"retries": 9, "name": "b"}},
+						&OrderedMap{Keys: []string{"name", "retries"}, Values: map[string]any{"retries": 9, "name": "b"}},
 					},
 				},
 			},
@@ -130,6 +130,23 @@ host:
 				Values: map[string]any{
 					"seq":  []any{1, 2},
 					"host": &OrderedMap{Keys: []string{"a"}, Values: map[string]any{"a": 1}},
+				},
+			},
+		},
+		{
+			name: "explicit_value_matching_merged_key_not_shadowed",
+			yaml: `
+base: &b
+  foo: 1
+host:
+  <<: *b
+  bar: foo
+`,
+			want: &OrderedMap{
+				Keys: []string{"base", "host"},
+				Values: map[string]any{
+					"base": &OrderedMap{Keys: []string{"foo"}, Values: map[string]any{"foo": 1}},
+					"host": &OrderedMap{Keys: []string{"foo", "bar"}, Values: map[string]any{"foo": 1, "bar": "foo"}},
 				},
 			},
 		},
@@ -308,6 +325,69 @@ func TestResolveMergeKeys_CyclicSequenceMergeTerminates(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Compare on cyclic sequence merge hung > 2s")
 	}
+}
+
+// TestMergeSourceNode_SequenceEdgeCases verifies sequence merges skip broken
+// cyclic aliases (nil target) and non-mapping containers (nested sequences),
+// and mutual cycles do not leak unresolved "<<" entries into merged mappings.
+func TestMergeSourceNode_SequenceEdgeCases(t *testing.T) {
+	t.Run("nil_alias_and_nested_sequence_skipped", func(t *testing.T) {
+		selfAlias := &yaml.Node{Kind: yaml.AliasNode}
+		selfAlias.Alias = selfAlias
+		nestedSeq := &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Tag:  "!!seq",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "badkey"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "badval"},
+			},
+		}
+		validMap := &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "ok"},
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "yes"},
+			},
+		}
+		host := &yaml.Node{
+			Kind: yaml.MappingNode,
+			Tag:  "!!map",
+			Content: []*yaml.Node{
+				{Kind: yaml.ScalarNode, Tag: "!!str", Value: "<<"},
+				{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{selfAlias, nestedSeq, validMap}},
+			},
+		}
+		resolveMergeKeys(host)
+		got := nodeToInterface(host)
+		want := &OrderedMap{Keys: []string{"ok"}, Values: map[string]any{"ok": "yes"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("mutual_cycle_does_not_leak_merge_key", func(t *testing.T) {
+		a := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		b := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		a.Content = []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "<<"},
+			{Kind: yaml.AliasNode, Alias: b},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "ka"},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "1"},
+		}
+		b.Content = []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "<<"},
+			{Kind: yaml.AliasNode, Alias: a},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "kb"},
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "2"},
+		}
+		resolveMergeKeys(a)
+		for i := 0; i+1 < len(b.Content); i += 2 {
+			if b.Content[i].Value == "<<" {
+				t.Errorf("mutual cycle leaked raw '<<' into b: %+v", b.Content)
+			}
+		}
+	})
 }
 
 // decodeOne parses a single-document YAML string into its DocumentNode,

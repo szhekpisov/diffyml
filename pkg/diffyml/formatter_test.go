@@ -3231,7 +3231,7 @@ func TestJSONPatchFormatter_NamedList_RFC6902RoundTrip(t *testing.T) {
 
 			patchStr := (&JSONPatchFormatter{}).Format(diffs, DefaultFormatOptions())
 			var ops []map[string]any
-			if err := json.Unmarshal([]byte(patchStr), &ops); err != nil {
+			if err = json.Unmarshal([]byte(patchStr), &ops); err != nil {
 				t.Fatalf("patch is not valid JSON: %v\npatch: %s", err, patchStr)
 			}
 

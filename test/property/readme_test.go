@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/szhekpisov/diffyml/pkg/diffyml/cli"
 )
 
 // TestProperty12_READMECompleteness tests that the README.md file exists and
@@ -271,5 +273,52 @@ func TestProperty12_READMECompleteness_DetailedValidation(t *testing.T) {
 	// Ensure README has substantial content
 	if len(readmeText) <= 1000 {
 		t.Errorf("README.md too short (%d bytes, expected > 1000)", len(readmeText))
+	}
+}
+
+// Regression: README.md's All Flags and Output Formats sections must stay in
+// sync with cli.FlagDocs() and all supported output formats, and must not
+// misstate directory-mode parse-error handling.
+func TestProperty_README_AllFlagsAndFormatsInSync(t *testing.T) {
+	cleanup := chdirToRepoRoot(t)
+	defer cleanup()
+
+	content, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatalf("README.md not found: %v", err)
+	}
+	readmeText := string(content)
+
+	// 1. Every CLI flag in cli.FlagDocs() must appear in the "### All Flags" section.
+	_, afterAllFlags, found := strings.Cut(readmeText, "### All Flags")
+	if !found {
+		t.Fatal("README.md missing '### All Flags' section")
+	}
+	allFlagsSection, _, _ := strings.Cut(afterAllFlags, "\n## ")
+	for _, flagDoc := range cli.FlagDocs() {
+		longFlag := "--" + flagDoc.Long
+		if !strings.Contains(allFlagsSection, longFlag) {
+			t.Errorf("README.md '### All Flags' is missing flag %s", longFlag)
+		}
+	}
+
+	// 2. Output Formats section and Features list must include json-patch (8 formats).
+	_, afterFormats, found := strings.Cut(readmeText, "### Output Formats")
+	if !found {
+		t.Fatal("README.md missing '### Output Formats' section")
+	}
+	formatsSection, _, _ := strings.Cut(afterFormats, "\n### ")
+	for _, formatName := range []string{"detailed", "compact", "brief", "github", "gitlab", "gitea", "json", "json-patch"} {
+		if !strings.Contains(formatsSection, "`-o "+formatName+"`") {
+			t.Errorf("README.md '### Output Formats' is missing format %q", formatName)
+		}
+	}
+	if strings.Contains(readmeText, "**7 output formats**") {
+		t.Error("README.md still claims '7 output formats' instead of 8 (missing json-patch)")
+	}
+
+	// 3. Directory Comparison section must not falsely claim parse errors are silently skipped.
+	if strings.Contains(readmeText, "Files that cannot be parsed as YAML are silently skipped.") {
+		t.Error("README.md falsely states directory-mode parse errors are 'silently skipped' (runDirectory logs errors to stderr and exits 255)")
 	}
 }

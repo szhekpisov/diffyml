@@ -774,3 +774,38 @@ func TestIsYAMLFile(t *testing.T) {
 		})
 	}
 }
+
+func TestCLIConfig_CheckEarlyExitFlag(t *testing.T) {
+	tests := []struct {
+		name        string
+		args        []string
+		wantVersion bool
+		wantHelp    bool
+	}{
+		{"version_long", []string{"--version"}, true, false},
+		{"version_short", []string{"-V"}, true, false},
+		{"version_single_dash", []string{"-version"}, true, false},
+		{"help_long", []string{"--help"}, false, true},
+		{"help_short", []string{"-h"}, false, true},
+		{"help_single_dash", []string{"-help"}, false, true},
+		{"version_precedence_over_help", []string{"-h", "-V"}, true, false},
+		{"bool_flag_before_version", []string{"-i", "--version"}, true, false},
+		{"flag_value_not_help", []string{"--mask-placeholder", "-h", "a.yaml", "b.yaml"}, false, false},
+		{"flag_value_not_version", []string{"--filter", "--version", "a.yaml", "b.yaml"}, false, false},
+		{"flag_equals_value_before_help", []string{"--mask-placeholder=-V", "-h"}, false, true},
+		{"double_dash_stops_scan_version", []string{"--", "-V", "b.yaml"}, false, false},
+		{"double_dash_stops_scan_help", []string{"--", "-h", "b.yaml"}, false, false},
+		{"trailing_value_flag_no_panic", []string{"--output"}, false, false},
+		{"normal_args", []string{"a.yaml", "b.yaml"}, false, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := NewCLIConfig()
+			gotV, gotH := cfg.CheckEarlyExitFlag(tt.args)
+			if gotV != tt.wantVersion || gotH != tt.wantHelp {
+				t.Errorf("CheckEarlyExitFlag(%v) = (%v, %v), want (%v, %v)", tt.args, gotV, gotH, tt.wantVersion, tt.wantHelp)
+			}
+		})
+	}
+}

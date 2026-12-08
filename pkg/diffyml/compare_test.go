@@ -3245,3 +3245,62 @@ func TestCompare_IgnoreOrder_SupersetMapMustNotMatchExactly(t *testing.T) {
 		t.Errorf("expected DiffAdded for new key b, got %+v", diffs)
 	}
 }
+
+// Regression: YAML 1.1 sequence merge keys (`<<: [*a, *b]`) must expand every
+// mapping in the sequence so semantically identical documents produce 0 diffs.
+func TestCompare_MergeKeySequence(t *testing.T) {
+	from := yml(`a: &a
+  x: 1
+b: &b
+  y: 2
+host:
+  <<: [*a, *b]
+  z: 3`)
+	to := yml(`a: &a
+  x: 1
+b: &b
+  y: 2
+host:
+  x: 1
+  y: 2
+  z: 3`)
+
+	diffs, err := compare(from, to, nil)
+	if err != nil {
+		t.Fatalf("compare() failed: %v", err)
+	}
+	if len(diffs) != 0 {
+		t.Errorf("expected 0 diffs for equivalent sequence merge, got %d: %+v", len(diffs), diffs)
+	}
+}
+
+// Regression: overriding a merged key after `<<: *anchor` must not emit
+// duplicate DiffModified entries when that key changes.
+func TestCompare_MergeKeyPostMergeOverrideNoDuplicateDiff(t *testing.T) {
+	from := yml(`base: &b
+  a: 1
+  b: 2
+host:
+  <<: *b
+  b: 99`)
+	to := yml(`base: &b
+  a: 1
+  b: 2
+host:
+  <<: *b
+  b: 100`)
+
+	diffs, err := compare(from, to, nil)
+	if err != nil {
+		t.Fatalf("compare() failed: %v", err)
+	}
+	if len(diffs) != 1 {
+		t.Fatalf("expected exactly 1 diff for host.b, got %d: %+v", len(diffs), diffs)
+	}
+	if diffs[0].Path.String() != "host.b" || diffs[0].Type != diffyml.DiffModified {
+		t.Errorf("unexpected diff: %+v", diffs[0])
+	}
+	if diffs[0].From != 99 || diffs[0].To != 100 {
+		t.Errorf("expected 99 -> 100, got %v -> %v", diffs[0].From, diffs[0].To)
+	}
+}

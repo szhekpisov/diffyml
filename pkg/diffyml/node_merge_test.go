@@ -222,6 +222,94 @@ func TestResolveMergeKeys_CyclicAnchorTerminates(t *testing.T) {
 	}
 }
 
+// TestResolveMergeKeys_SequenceMerge verifies YAML 1.1 sequence merge keys
+// (`<<: [*a, *b]`), where earlier mappings in the sequence take precedence over
+// later ones and explicit keys take precedence over merged keys.
+func TestResolveMergeKeys_SequenceMerge(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want *OrderedMap
+	}{
+		{
+			name: "multiple_mappings_precedence",
+			yaml: `
+a: &a
+  x: 1
+  shared: from_a
+b: &b
+  y: 2
+  shared: from_b
+host:
+  <<: [*a, *b]
+  z: 3
+`,
+			want: &OrderedMap{
+				Keys: []string{"a", "b", "host"},
+				Values: map[string]any{
+					"a": &OrderedMap{Keys: []string{"x", "shared"}, Values: map[string]any{"x": 1, "shared": "from_a"}},
+					"b": &OrderedMap{Keys: []string{"y", "shared"}, Values: map[string]any{"y": 2, "shared": "from_b"}},
+					"host": &OrderedMap{
+						Keys:   []string{"x", "shared", "y", "z"},
+						Values: map[string]any{"x": 1, "shared": "from_a", "y": 2, "z": 3},
+					},
+				},
+			},
+		},
+		{
+			name: "explicit_key_overrides_sequence_merge_without_duplicates",
+			yaml: `
+a: &a
+  x: 1
+b: &b
+  y: 2
+host:
+  <<: [*a, *b]
+  x: 99
+`,
+			want: &OrderedMap{
+				Keys: []string{"a", "b", "host"},
+				Values: map[string]any{
+					"a": &OrderedMap{Keys: []string{"x"}, Values: map[string]any{"x": 1}},
+					"b": &OrderedMap{Keys: []string{"y"}, Values: map[string]any{"y": 2}},
+					"host": &OrderedMap{
+						Keys:   []string{"y", "x"},
+						Values: map[string]any{"y": 2, "x": 99},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved := decodeOne(t, tc.yaml)
+			resolveMergeKeys(resolved)
+
+			got := nodeToInterface(resolved)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("nodeToInterface mismatch after resolveMergeKeys\n--- got ---\n%#v\n--- want ---\n%#v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestResolveMergeKeys_CyclicSequenceMergeTerminates ensures a cyclic sequence
+// merge (`&self {<<: [*self], k: v}`) terminates without hanging.
+func TestResolveMergeKeys_CyclicSequenceMergeTerminates(t *testing.T) {
+	src := []byte("&self\n<<: [*self]\nk: v\n")
+	done := make(chan struct{})
+	go func() {
+		_, _ = Compare(src, src, nil)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Compare on cyclic sequence merge hung > 2s")
+	}
+}
+
 // decodeOne parses a single-document YAML string into its DocumentNode,
 // without running resolveMergeKeys.
 func decodeOne(t *testing.T, src string) *yaml.Node {

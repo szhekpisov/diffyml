@@ -201,7 +201,10 @@ func (c *CLIConfig) initFlags() {
 // CheckEarlyExitFlag scans args for -V/--version/-version or -h/--help/-help,
 // stopping at "--" and skipping values of known non-boolean flags so flag
 // values (e.g. "--mask-placeholder -h") and positional arguments after "--"
-// are not misread as help or version flags. Version takes precedence over help.
+// are not misread as help or version flags. If an unknown/malformed flag or a
+// trailing value-taking flag missing its value appears before "--", it returns
+// (false, false) so ParseArgs reports the flag error. Version takes precedence
+// over help.
 func (c *CLIConfig) CheckEarlyExitFlag(args []string) (showVersion, showHelp bool) {
 	skip := false
 	for i, arg := range args {
@@ -212,7 +215,7 @@ func (c *CLIConfig) CheckEarlyExitFlag(args []string) (showVersion, showHelp boo
 		if arg == "--" {
 			break
 		}
-		if !strings.HasPrefix(arg, "-") {
+		if len(arg) < 2 || arg[0] != '-' {
 			continue
 		}
 		if arg == "-V" || arg == "--version" || arg == "-version" {
@@ -225,8 +228,16 @@ func (c *CLIConfig) CheckEarlyExitFlag(args []string) (showVersion, showHelp boo
 		}
 		name := strings.TrimLeft(arg, "-")
 		name, _, hasEq := strings.Cut(name, "=")
-		if f := c.fs.Lookup(name); f != nil && !hasEq && !isBoolFlag(f) && i+1 < len(args) {
-			skip = true
+		f := c.fs.Lookup(name)
+		if f == nil || strings.HasPrefix(arg, "---") {
+			return false, false
+		}
+		if !hasEq && !isBoolFlag(f) {
+			if i+1 < len(args) {
+				skip = true
+			} else {
+				return false, false
+			}
 		}
 	}
 	if showVersion {

@@ -268,10 +268,10 @@ func TestCLIConfig_ParseArgs_EqualsForm(t *testing.T) {
 	}
 }
 
-func TestCLIConfig_ParseArgs_UnknownFlagAfterPositional(t *testing.T) {
+func TestCLIConfig_ParseArgs_UnknownFlagBeforePositional(t *testing.T) {
 	cfg := NewCLIConfig()
-	// Unknown flags are passed through as positional args by reorderArgs,
-	// then fs.Parse reports the error.
+	// Unknown flags are placed ahead of positional args by reorderArgs,
+	// so fs.Parse reports the error.
 	args := []string{"--unknown-flag", "from.yaml", "to.yaml"}
 
 	err := cfg.ParseArgs(args)
@@ -396,16 +396,19 @@ func TestReorderArgs_NonBoolFlagConsumesNextArg(t *testing.T) {
 }
 
 func TestReorderArgs_NonBoolFlagAtEnd(t *testing.T) {
-	// cli.go:235 — when non-bool flag is the LAST arg (no value following),
-	// `i+1 < len(args)` prevents OOB. If mutated to `<=`, would panic.
+	// When a non-bool flag is the LAST arg (no value following),
+	// `i+1 < len(args)` prevents OOB and returns flags alone so fs.Parse
+	// reports the missing flag argument without panicking.
 	cfg := NewCLIConfig()
-	// --output with no following value → will fail at Parse, but should NOT panic
 	args := []string{"from.yaml", "to.yaml", "--output"}
 
 	err := cfg.ParseArgs(args)
-	// This might succeed or fail depending on flag parsing, but must not panic.
-	// The key is that reorderArgs doesn't panic when non-bool flag is last.
-	_ = err
+	if err == nil {
+		t.Fatal("expected missing-argument error for trailing --output, got nil")
+	}
+	if !strings.Contains(err.Error(), "flag needs an argument") {
+		t.Errorf("expected 'flag needs an argument' error, got: %v", err)
+	}
 }
 
 func TestReorderArgs_MultipleFlagValuePairs(t *testing.T) {
@@ -798,6 +801,14 @@ func TestCLIConfig_CheckEarlyExitFlag(t *testing.T) {
 		{"double_dash_stops_scan_help", []string{"--", "-h", "b.yaml"}, false, false},
 		{"trailing_value_flag_no_panic", []string{"--output"}, false, false},
 		{"normal_args", []string{"a.yaml", "b.yaml"}, false, false},
+		{"positional_before_help", []string{"a.yaml", "--help"}, false, true},
+		{"single_dash_before_help", []string{"-", "--help"}, false, true},
+		{"unknown_flag_before_help", []string{"a.yaml", "b.yaml", "--typo", "--help"}, false, false},
+		{"unknown_flag_after_help", []string{"--help", "--typo"}, false, false},
+		{"unknown_flag_after_double_dash_with_help", []string{"-h", "--", "--typo"}, false, true},
+		{"triple_dash_known_flag_before_help", []string{"---set-exit-code", "--help"}, false, false},
+		{"help_with_valid_value_flag", []string{"--help", "--output", "compact"}, false, true},
+		{"help_with_trailing_missing_value_flag", []string{"--help", "--output"}, false, false},
 	}
 
 	for _, tt := range tests {
@@ -920,6 +931,9 @@ func TestCLIConfig_ParseArgs_TrailingValueFlagMissingValue(t *testing.T) {
 				t.Errorf("ParseArgs(%v) returned misleading positional error %q instead of missing flag argument error",
 					tt.args, err.Error())
 			}
+			if !strings.Contains(err.Error(), "flag needs an argument") {
+				t.Errorf("ParseArgs(%v) error = %q, want substring %q", tt.args, err.Error(), "flag needs an argument")
+			}
 		})
 	}
 }
@@ -1002,6 +1016,25 @@ func TestCLIConfig_ParseArgs_DoubleDashAndTrailingFlagExemptions(t *testing.T) {
 		if !cfg.SetExitCode || cfg.Color != "never" || cfg.Output != "compact" {
 			t.Errorf("got SetExitCode=%v Color=%q Output=%q, want true/'never'/'compact'",
 				cfg.SetExitCode, cfg.Color, cfg.Output)
+		}
+	})
+
+	t.Run("git_external_diff_7_args_with_flag_and_double_dash", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		args := []string{
+			"-o", "compact", "--",
+			"deploy.yaml", "/tmp/old", "abc1234", "100644",
+			"/work/deploy.yaml", "def5678", "100644",
+		}
+		if err := cfg.ParseArgs(args); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !cfg.GitExternalDiff {
+			t.Error("expected GitExternalDiff=true")
+		}
+		if cfg.Output != "compact" || cfg.FromFile != "/tmp/old" || cfg.ToFile != "/work/deploy.yaml" {
+			t.Errorf("got Output=%q FromFile=%q ToFile=%q, want 'compact'/'/tmp/old'/'/work/deploy.yaml'",
+				cfg.Output, cfg.FromFile, cfg.ToFile)
 		}
 	})
 }

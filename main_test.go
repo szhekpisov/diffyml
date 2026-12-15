@@ -327,6 +327,27 @@ func TestMain_UnknownFlagAfterPositionalRejected(t *testing.T) {
 		if strings.Contains(got, "requires two file arguments") {
 			t.Errorf("expected missing flag argument error, not 'requires two file arguments':\n%s", got)
 		}
+		if !strings.Contains(got, "flag needs an argument") {
+			t.Errorf("expected error output to mention 'flag needs an argument', got:\n%s", got)
+		}
+	})
+
+	t.Run("unknown_flag_with_trailing_help", func(t *testing.T) {
+		cmd := exec.Command(bin, fromFile, toFile, "--typo", "--help")
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if err == nil {
+			t.Fatalf("expected exit %d for '--typo --help', got exit 0:\n%s", cli.ExitCodeError, got)
+		}
+		if code := cmd.ProcessState.ExitCode(); code != cli.ExitCodeError {
+			t.Errorf("expected exit code %d, got %d\noutput:\n%s", cli.ExitCodeError, code, got)
+		}
+		if !strings.Contains(got, "typo") {
+			t.Errorf("expected error output to mention 'typo', got:\n%s", got)
+		}
+		if strings.Contains(got, "diffyml - A diff tool for YAML files") {
+			t.Errorf("expected flag parse error rather than help output, got:\n%s", got)
+		}
 	})
 
 	t.Run("dash_prefixed_files_after_double_dash_allowed", func(t *testing.T) {

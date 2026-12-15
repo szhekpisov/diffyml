@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -808,4 +809,199 @@ func TestCLIConfig_CheckEarlyExitFlag(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Regression tests for https://github.com/szhekpisov/diffyml/issues/211:
+// unknown flags appearing after or between positional arguments must be
+// rejected rather than silently ignored.
+func TestCLIConfig_ParseArgs_UnknownFlagsAfterPositional(t *testing.T) {
+	tests := []struct {
+		name            string
+		args            []string
+		wantErrContains string
+	}{
+		{
+			name:            "long_flag_after_positionals",
+			args:            []string{"from.yaml", "to.yaml", "--typo"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "short_flag_after_positionals",
+			args:            []string{"from.yaml", "to.yaml", "-Z"},
+			wantErrContains: "Z",
+		},
+		{
+			name:            "equals_flag_after_positionals",
+			args:            []string{"from.yaml", "to.yaml", "--typo=value"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_between_positionals",
+			args:            []string{"from.yaml", "--typo", "to.yaml"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_after_trailing_known_flag",
+			args:            []string{"from.yaml", "to.yaml", "--set-exit-code", "--typo"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_before_trailing_known_flag",
+			args:            []string{"from.yaml", "to.yaml", "--typo", "--set-exit-code"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_with_trailing_help_flag",
+			args:            []string{"from.yaml", "to.yaml", "--typo", "--help"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_before_double_dash",
+			args:            []string{"--typo", "--", "from.yaml", "to.yaml"},
+			wantErrContains: "typo",
+		},
+		{
+			name:            "unknown_flag_before_trailing_missing_value_flag",
+			args:            []string{"from.yaml", "to.yaml", "--typo", "--mask-placeholder"},
+			wantErrContains: "typo",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := NewCLIConfig()
+			err := cfg.ParseArgs(tt.args)
+			if err == nil {
+				t.Fatalf("ParseArgs(%v) succeeded (FromFile=%q, ToFile=%q); want error mentioning %q",
+					tt.args, cfg.FromFile, cfg.ToFile, tt.wantErrContains)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrContains) {
+				t.Errorf("ParseArgs(%v) error = %q, want substring %q", tt.args, err.Error(), tt.wantErrContains)
+			}
+		})
+	}
+}
+
+// Regression test for https://github.com/szhekpisov/diffyml/issues/211:
+// a trailing value-taking flag with no value must report a missing flag
+// argument rather than swallowing a positional file path.
+func TestCLIConfig_ParseArgs_TrailingValueFlagMissingValue(t *testing.T) {
+	tests := []struct {
+		name          string
+		args          []string
+		checkSwallow  func(cfg *CLIConfig) bool
+		swallowedDesc string
+	}{
+		{
+			name:          "long_flag_mask_placeholder",
+			args:          []string{"from.yaml", "to.yaml", "--mask-placeholder"},
+			checkSwallow:  func(cfg *CLIConfig) bool { return cfg.MaskPlaceholder == "from.yaml" },
+			swallowedDesc: "MaskPlaceholder",
+		},
+		{
+			name:          "short_flag_output",
+			args:          []string{"from.yaml", "to.yaml", "-o"},
+			checkSwallow:  func(cfg *CLIConfig) bool { return cfg.Output == "from.yaml" },
+			swallowedDesc: "Output",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := NewCLIConfig()
+			err := cfg.ParseArgs(tt.args)
+			if err == nil {
+				t.Fatalf("ParseArgs(%v) succeeded; want missing-argument error", tt.args)
+			}
+			if tt.checkSwallow(cfg) {
+				t.Errorf("ParseArgs(%v) swallowed positional arg 'from.yaml' into %s", tt.args, tt.swallowedDesc)
+			}
+			if strings.Contains(err.Error(), "requires two file arguments") {
+				t.Errorf("ParseArgs(%v) returned misleading positional error %q instead of missing flag argument error",
+					tt.args, err.Error())
+			}
+		})
+	}
+}
+
+// Guardrails for https://github.com/szhekpisov/diffyml/issues/211:
+// literal `--` exemptions, trailing recognized flags (kubectl diff), and
+// GIT_EXTERNAL_DIFF arguments must continue to be accepted.
+func TestCLIConfig_ParseArgs_DoubleDashAndTrailingFlagExemptions(t *testing.T) {
+	t.Run("dash_prefixed_files_after_double_dash", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"--", "-from.yaml", "-to.yaml"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "-from.yaml" || cfg.ToFile != "-to.yaml" {
+			t.Errorf("got FromFile=%q ToFile=%q, want '-from.yaml' and '-to.yaml'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("flag_then_double_dash_then_dash_prefixed_files", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"--set-exit-code", "--", "-from.yaml", "-to.yaml"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !cfg.SetExitCode {
+			t.Error("expected SetExitCode=true")
+		}
+		if cfg.FromFile != "-from.yaml" || cfg.ToFile != "-to.yaml" {
+			t.Errorf("got FromFile=%q ToFile=%q, want '-from.yaml' and '-to.yaml'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("flag_like_extra_arg_after_double_dash", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"--", "from.yaml", "to.yaml", "--not-a-flag"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "from.yaml" || cfg.ToFile != "to.yaml" {
+			t.Errorf("got FromFile=%q ToFile=%q, want 'from.yaml' and 'to.yaml'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("double_dash_after_positionals_exempts_following", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"from.yaml", "to.yaml", "--", "--not-a-flag"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "from.yaml" || cfg.ToFile != "to.yaml" {
+			t.Errorf("got FromFile=%q ToFile=%q, want 'from.yaml' and 'to.yaml'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("interspersed_double_dash", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"from.yaml", "--", "-to.yaml"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "from.yaml" || cfg.ToFile != "-to.yaml" {
+			t.Errorf("got FromFile=%q ToFile=%q, want 'from.yaml' and '-to.yaml'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("single_dash_positional_arg", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"from.yaml", "-"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "from.yaml" || cfg.ToFile != "-" {
+			t.Errorf("got FromFile=%q ToFile=%q, want 'from.yaml' and '-'", cfg.FromFile, cfg.ToFile)
+		}
+	})
+
+	t.Run("kubectl_trailing_recognized_flags", func(t *testing.T) {
+		cfg := NewCLIConfig()
+		if err := cfg.ParseArgs([]string{"dir1", "dir2", "--set-exit-code", "--color", "never", "-o", "compact"}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.FromFile != "dir1" || cfg.ToFile != "dir2" {
+			t.Errorf("got FromFile=%q ToFile=%q, want 'dir1' and 'dir2'", cfg.FromFile, cfg.ToFile)
+		}
+		if !cfg.SetExitCode || cfg.Color != "never" || cfg.Output != "compact" {
+			t.Errorf("got SetExitCode=%v Color=%q Output=%q, want true/'never'/'compact'",
+				cfg.SetExitCode, cfg.Color, cfg.Output)
+		}
+	})
 }

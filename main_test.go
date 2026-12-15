@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/szhekpisov/diffyml/pkg/diffyml/cli"
 )
 
 // testBinaryName returns the build output name for the test binary, with the
@@ -245,6 +247,97 @@ func TestMain_HelpAndVersionNotHijackedByFlagValueOrDoubleDash(t *testing.T) {
 		}
 		if err == nil {
 			t.Fatalf("expected non-zero exit for missing file '-h', got exit 0:\n%s", got)
+		}
+	})
+}
+
+// Regression test for https://github.com/szhekpisov/diffyml/issues/211:
+// unknown flags after positional arguments must fail with exit 255 instead of
+// being silently ignored, and a trailing value-taking flag without a value must
+// not swallow a file path.
+func TestMain_UnknownFlagAfterPositionalRejected(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, testBinaryName())
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build test binary: %v\n%s", err, out)
+	}
+
+	fromFile := filepath.Join(dir, "from.yaml")
+	toFile := filepath.Join(dir, "to.yaml")
+	dashFrom := filepath.Join(dir, "-from.yaml")
+	dashTo := filepath.Join(dir, "-to.yaml")
+	for _, f := range []struct {
+		path    string
+		content string
+	}{
+		{fromFile, "key: old\n"},
+		{toFile, "key: new\n"},
+		{dashFrom, "key: old\n"},
+		{dashTo, "key: new\n"},
+	} {
+		if err := os.WriteFile(f.path, []byte(f.content), 0o600); err != nil {
+			t.Fatalf("write %s: %v", f.path, err)
+		}
+	}
+
+	t.Run("unknown_flag_after_positionals", func(t *testing.T) {
+		cmd := exec.Command(bin, fromFile, toFile, "--typo")
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if err == nil {
+			t.Fatalf("expected exit %d for unknown trailing flag '--typo', got exit 0:\n%s", cli.ExitCodeError, got)
+		}
+		if code := cmd.ProcessState.ExitCode(); code != cli.ExitCodeError {
+			t.Errorf("expected exit code %d, got %d\noutput:\n%s", cli.ExitCodeError, code, got)
+		}
+		if !strings.Contains(got, "typo") {
+			t.Errorf("expected error output to mention 'typo', got:\n%s", got)
+		}
+	})
+
+	t.Run("unknown_flag_between_positionals", func(t *testing.T) {
+		cmd := exec.Command(bin, fromFile, "--typo", toFile)
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if err == nil {
+			t.Fatalf("expected exit %d for unknown flag '--typo' between positionals, got exit 0:\n%s", cli.ExitCodeError, got)
+		}
+		if code := cmd.ProcessState.ExitCode(); code != cli.ExitCodeError {
+			t.Errorf("expected exit code %d, got %d\noutput:\n%s", cli.ExitCodeError, code, got)
+		}
+		if !strings.Contains(got, "typo") || !strings.Contains(strings.ToLower(got), "flag") {
+			t.Errorf("expected flag parse error mentioning 'typo', got:\n%s", got)
+		}
+		if strings.Contains(got, "file not found") {
+			t.Errorf("expected flag parse error rather than treating '--typo' as a file path, got:\n%s", got)
+		}
+	})
+
+	t.Run("trailing_value_flag_missing_value", func(t *testing.T) {
+		cmd := exec.Command(bin, fromFile, toFile, "--mask-placeholder")
+		out, err := cmd.CombinedOutput()
+		got := string(out)
+		if err == nil {
+			t.Fatalf("expected exit %d for trailing flag missing value, got exit 0:\n%s", cli.ExitCodeError, got)
+		}
+		if code := cmd.ProcessState.ExitCode(); code != cli.ExitCodeError {
+			t.Errorf("expected exit code %d, got %d\noutput:\n%s", cli.ExitCodeError, code, got)
+		}
+		if strings.Contains(got, "requires two file arguments") {
+			t.Errorf("expected missing flag argument error, not 'requires two file arguments':\n%s", got)
+		}
+	})
+
+	t.Run("dash_prefixed_files_after_double_dash_allowed", func(t *testing.T) {
+		cmd := exec.Command(bin, "--color", "never", "-o", "compact", "--", "-from.yaml", "-to.yaml")
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("expected exit 0 for dash-prefixed files after '--', got %v\noutput:\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "key") {
+			t.Errorf("expected diff output for 'key', got:\n%s", out)
 		}
 	})
 }

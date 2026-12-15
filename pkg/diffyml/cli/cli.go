@@ -317,9 +317,13 @@ func isBoolFlag(f *flag.Flag) bool {
 
 // reorderArgs moves flag arguments before positional arguments so that
 // Go's flag package (which stops at the first non-flag arg) can parse
-// all flags. Positional arguments preserve their relative order.
+// all flags. Unknown flags are also moved ahead of positional arguments
+// so fs.Parse rejects them regardless of position. Positional arguments
+// preserve their relative order, and everything after "--" is preserved
+// verbatim as positional arguments.
 func reorderArgs(args []string, fs *flag.FlagSet) []string {
 	var flags, positional []string
+	hasDoubleDash := false
 
 	skip := false
 	for i, arg := range args {
@@ -329,35 +333,41 @@ func reorderArgs(args []string, fs *flag.FlagSet) []string {
 		}
 
 		if arg == "--" {
-			positional = append(positional, args[i:]...)
+			positional = append(positional, args[i+1:]...)
+			hasDoubleDash = true
 			break
 		}
 
-		if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
-			continue
-		}
-
-		// Extract flag name: strip leading dashes, remove =value.
-		name := strings.TrimLeft(arg, "-")
-		name, _, _ = strings.Cut(name, "=")
-
-		f := fs.Lookup(name)
-		if f == nil {
-			// Unknown flag — keep as positional so fs.Parse reports the error.
+		if len(arg) < 2 || arg[0] != '-' {
 			positional = append(positional, arg)
 			continue
 		}
 
 		flags = append(flags, arg)
 
-		// If this is a non-bool flag without "=" form, consume next arg as value.
-		if !strings.Contains(arg, "=") && !isBoolFlag(f) && i+1 < len(args) {
+		// Extract flag name: strip leading dashes, remove =value.
+		name := strings.TrimLeft(arg, "-")
+		name, _, hasEq := strings.Cut(name, "=")
+
+		f := fs.Lookup(name)
+		if f == nil || hasEq || isBoolFlag(f) {
+			continue
+		}
+
+		// Non-bool flag without "=" form: consume next arg as value, or return
+		// flags alone so fs.Parse reports the missing argument instead of
+		// swallowing positional[0].
+		if i+1 < len(args) {
 			flags = append(flags, args[i+1])
 			skip = true
+		} else {
+			return flags
 		}
 	}
 
+	if hasDoubleDash {
+		flags = append(flags, "--")
+	}
 	return append(flags, positional...)
 }
 

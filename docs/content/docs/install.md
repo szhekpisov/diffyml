@@ -146,7 +146,7 @@ cd diffyml
 go build -o diffyml
 ```
 
-Requires Go 1.26.11 or later.
+Requires Go 1.26.12 or later.
 
 ## Verifying releases
 

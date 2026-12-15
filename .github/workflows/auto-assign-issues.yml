@@ -1,0 +1,22 @@
+name: Auto-assign Issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  assign:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Assign new issue to maintainer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ASSIGNEE: szhekpisov
+        run: gh issue edit "$ISSUE_NUMBER" --add-assignee "$ASSIGNEE"

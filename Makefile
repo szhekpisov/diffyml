@@ -196,7 +196,7 @@ packages-verify: packages-snapshot
 	echo ""; \
 	echo "--- Fedora latest (.rpm) ---"; \
 	docker run --rm -v "$$PWD/dist:/pkg" fedora:latest bash -c \
-		"rpm -i /pkg/diffyml_*_linux_$${PKG_ARCH}.rpm && diffyml --version" || exit 1; \
+		"rpm -i --nosignature /pkg/diffyml_*_linux_$${PKG_ARCH}.rpm && diffyml --version" || exit 1; \
 	echo ""; \
 	echo "--- Alpine latest (.apk) ---"; \
 	docker run --rm -v "$$PWD/dist:/pkg" alpine:latest sh -c \

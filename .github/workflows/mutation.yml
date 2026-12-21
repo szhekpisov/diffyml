@@ -65,7 +65,7 @@ jobs:
       # "no LIVED mutant in the diff" via threshold-efficacy=100.
       - name: Run mutation testing (PR — diff only)
         if: github.event_name == 'pull_request'
-        uses: gomutants/gomutants@1f168cd748ccd813f1b5c6a508f54c5a8724cdbe # v0.7.4
+        uses: gomutants/gomutants@244073205a36529c2124a99b4807b3c23b04c7a7 # v0.7.5
         with:
           threshold-efficacy: "100"
           args: >-
@@ -86,7 +86,7 @@ jobs:
       # to leave margin for run-to-run variance.
       - name: Run mutation testing (post-merge — full)
         if: github.event_name == 'push'
-        uses: gomutants/gomutants@1f168cd748ccd813f1b5c6a508f54c5a8724cdbe # v0.7.4
+        uses: gomutants/gomutants@244073205a36529c2124a99b4807b3c23b04c7a7 # v0.7.5
         with:
           threshold-efficacy: "85.0"
           args: >-

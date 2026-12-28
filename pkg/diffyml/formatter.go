@@ -153,7 +153,7 @@ func (f *CompactFormatter) Format(diffs []Difference, opts *FormatOptions) strin
 
 func (f *CompactFormatter) formatHeader(sb *strings.Builder, diffs []Difference, opts *FormatOptions) {
 	p := resolvedPalette(opts)
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleModified, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleModified, opts.TrueColor)))
 	// Inverse mode (Options.Unchanged) only ever emits DiffUnchanged entries;
 	// use distinct wording. Normal mode keeps the original header byte-for-byte.
 	if opts.Unchanged {
@@ -194,19 +194,19 @@ func (f *CompactFormatter) formatDiff(sb *strings.Builder, diff Difference, opts
 	switch diff.Type {
 	case DiffAdded:
 		indicator = "+"
-		colorCode = p.ColorCode(ColorRoleAdded, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleAdded, opts.TrueColor)
 	case DiffRemoved:
 		indicator = "-"
-		colorCode = p.ColorCode(ColorRoleRemoved, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleRemoved, opts.TrueColor)
 	case DiffModified:
 		indicator = "±"
-		colorCode = p.ColorCode(ColorRoleModified, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleModified, opts.TrueColor)
 	case DiffOrderChanged:
 		indicator = "⇆"
-		colorCode = p.ColorCode(ColorRoleModified, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleModified, opts.TrueColor)
 	case DiffUnchanged:
 		indicator = "="
-		colorCode = p.ColorCode(ColorRoleContext, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleContext, opts.TrueColor)
 	}
 
 	// Apply color for the indicator
@@ -220,7 +220,7 @@ func (f *CompactFormatter) formatDiff(sb *strings.Builder, diff Difference, opts
 
 	if diff.DocumentName != "" {
 		sb.WriteString(" ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleDocName, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleDocName, opts.TrueColor)))
 		fmt.Fprintf(sb, "(%s)", diff.DocumentName)
 		sb.WriteString(colorEnd(opts))
 	}
@@ -243,13 +243,13 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 	case DiffAdded:
 		toStr := formatValue(diff.To)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleAdded, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleAdded, opts.TrueColor)))
 		sb.WriteString(toStr)
 		sb.WriteString(colorEnd(opts))
 	case DiffRemoved:
 		fromStr := formatValue(diff.From)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleRemoved, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleRemoved, opts.TrueColor)))
 		sb.WriteString(fromStr)
 		sb.WriteString(colorEnd(opts))
 	case DiffOrderChanged:
@@ -257,7 +257,7 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 	case DiffUnchanged:
 		toStr := formatValue(diff.To)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleContext, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleContext, opts.TrueColor)))
 		sb.WriteString(toStr)
 		sb.WriteString(colorEnd(opts))
 	}
@@ -268,19 +268,19 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 func (f *CompactFormatter) writeCompactValueChange(sb *strings.Builder, from, to string, p *CustomColorPalette, opts *FormatOptions) {
 	if opts.Color {
 		if fromSegs, toSegs := computeInlineDiff(from, to); fromSegs != nil {
-			renderInlineSegments(sb, fromSegs, p.ColorCode(ColorRoleRemoved, opts.TrueColor), dimColorCode(ColorRoleRemoved, opts), opts)
+			renderInlineSegments(sb, fromSegs, p.colorCode(colorRoleRemoved, opts.TrueColor), dimColorCode(colorRoleRemoved, opts), opts)
 			sb.WriteString(colorEnd(opts))
 			sb.WriteString(" → ")
-			renderInlineSegments(sb, toSegs, p.ColorCode(ColorRoleAdded, opts.TrueColor), dimColorCode(ColorRoleAdded, opts), opts)
+			renderInlineSegments(sb, toSegs, p.colorCode(colorRoleAdded, opts.TrueColor), dimColorCode(colorRoleAdded, opts), opts)
 			sb.WriteString(colorEnd(opts))
 			return
 		}
 	}
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleRemoved, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleRemoved, opts.TrueColor)))
 	sb.WriteString(from)
 	sb.WriteString(colorEnd(opts))
 	sb.WriteString(" → ")
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleAdded, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleAdded, opts.TrueColor)))
 	sb.WriteString(to)
 	sb.WriteString(colorEnd(opts))
 }
@@ -823,7 +823,7 @@ func buildJSONPatchPath(diff Difference) string {
 	path := diff.Path
 
 	// Prepend document index for multi-document YAML
-	if idx, rest, ok := path.DocIndexPrefix(); ok {
+	if idx, rest, ok := path.docIndexPrefix(); ok {
 		return "/" + strconv.Itoa(idx) + rest.JSONPointerString()
 	}
 
@@ -840,13 +840,13 @@ func expandMapKeyDiff(diff Difference) Difference {
 	case DiffRemoved:
 		if om, ok := diff.From.(*OrderedMap); ok && len(om.Keys) == 1 {
 			key := om.Keys[0]
-			diff.Path = diff.Path.Append(key)
+			diff.Path = diff.Path.append(key)
 			diff.From = om.Values[key]
 		}
 	case DiffAdded:
 		if om, ok := diff.To.(*OrderedMap); ok && len(om.Keys) == 1 {
 			key := om.Keys[0]
-			diff.Path = diff.Path.Append(key)
+			diff.Path = diff.Path.append(key)
 			diff.To = om.Values[key]
 		}
 	}
@@ -916,13 +916,13 @@ func buildJSONPatchOps(diffs []Difference) []any {
 		}
 		resolved := resolvedPatchDiff(diff)
 		entry := orderedPatchOp{op: op}
-		if !resolved.Path.IsBareDocIndex() {
-			last := resolved.Path.Last()
-			if diff.Type == DiffRemoved && resolved.Path.HasNumericLast() {
+		if !resolved.Path.isBareDocIndex() {
+			last := resolved.Path.last()
+			if diff.Type == DiffRemoved && resolved.Path.hasNumericLast() {
 				entry.phase = patchPhaseArrayRemove
 				entry.depth = len(resolved.Path)
 				entry.arrayIdx, _ = strconv.Atoi(last)
-			} else if diff.Type == DiffAdded && (last == "-" || resolved.Path.HasNumericLast()) {
+			} else if diff.Type == DiffAdded && (last == "-" || resolved.Path.hasNumericLast()) {
 				entry.phase = patchPhaseArrayAdd
 			}
 		}

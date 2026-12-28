@@ -22,8 +22,8 @@ func TestCLI_EndToEnd_ParseAndRun(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -51,8 +51,8 @@ func TestCLI_EndToEnd_AllFormatters(t *testing.T) {
 			var stdout, stderr strings.Builder
 			rc.Stdout = &stdout
 			rc.Stderr = &stderr
-			rc.FromContent = []byte(yaml1)
-			rc.ToContent = []byte(yaml2)
+			rc.fromContent = []byte(yaml1)
+			rc.toContent = []byte(yaml2)
 
 			result := Run(cfg, rc)
 			if result.Err != nil {
@@ -76,8 +76,8 @@ func TestCLI_ExitCode_NoDifferences_WithSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -96,8 +96,8 @@ func TestCLI_ExitCode_HasDifferences_WithSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeDifferences {
@@ -116,8 +116,8 @@ func TestCLI_ExitCode_HasDifferences_WithoutSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -136,8 +136,8 @@ func TestCLI_ExitCode_Error_WithSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(invalidYAML)
-	rc.ToContent = []byte(validYAML)
+	rc.fromContent = []byte(invalidYAML)
+	rc.toContent = []byte(validYAML)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeError {
@@ -174,8 +174,8 @@ func TestCLI_ErrorHandling_InvalidRegex(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeError {
@@ -196,8 +196,8 @@ func TestCLI_FlagCombinations_IgnoreOrderAndWhitespace(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	// With both ignore flags, the only differences are order and whitespace
@@ -218,8 +218,8 @@ func TestCLI_FlagCombinations_SwapAndFilter(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -249,8 +249,8 @@ func TestCLI_OutputFormat_CompactWithColor(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -273,8 +273,8 @@ func TestCLI_OutputFormat_CompactWithoutColor(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -297,8 +297,8 @@ func TestCLI_Chroot_BothFiles(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeDifferences {
@@ -323,8 +323,8 @@ func TestCLI_MultiDocument_Comparison(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeDifferences {
@@ -359,8 +359,8 @@ config:
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeDifferences {

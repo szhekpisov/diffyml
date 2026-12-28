@@ -10,14 +10,14 @@ import (
 
 func TestShouldUseTrueColor_Requested(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, true)
-	if !cfg.ShouldUseTrueColor() {
+	if !cfg.shouldUseTrueColor() {
 		t.Error("ShouldUseTrueColor() should return true when trueColor is requested")
 	}
 }
 
 func TestShouldUseTrueColor_NotRequested(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, false)
-	if cfg.ShouldUseTrueColor() {
+	if cfg.shouldUseTrueColor() {
 		t.Error("ShouldUseTrueColor() should return false when trueColor is not requested")
 	}
 }
@@ -46,8 +46,8 @@ func TestIsTerminal_WithCharDevice(t *testing.T) {
 		return fakeFileInfo{mode: os.ModeCharDevice}, nil
 	}
 
-	if !IsTerminal(0) {
-		t.Error("IsTerminal should return true when stdout is a character device")
+	if !isTerminal() {
+		t.Error("isTerminal should return true when stdout is a character device")
 	}
 }
 
@@ -61,8 +61,8 @@ func TestIsTerminal_StatError(t *testing.T) {
 		return nil, os.ErrPermission
 	}
 
-	if IsTerminal(0) {
-		t.Error("IsTerminal should return false when Stat() returns an error")
+	if isTerminal() {
+		t.Error("isTerminal should return false when Stat() returns an error")
 	}
 }
 
@@ -75,17 +75,16 @@ func TestIsTerminal_Pipe(t *testing.T) {
 	defer func() { _ = r.Close() }()
 	defer func() { _ = w.Close() }()
 
-	// Note: IsTerminal actually checks os.Stdout, not the fd parameter.
-	// This test just ensures it doesn't panic.
-	_ = IsTerminal(r.Fd())
+	// Ensure isTerminal doesn't panic on stdout.
+	_ = isTerminal()
 }
 
 func TestResolveColorMode_DefaultBranch(t *testing.T) {
 	// Exercise the default case with an invalid ColorMode value.
-	if ResolveColorMode(ColorMode(99), true) != true {
+	if resolveColorMode(ColorMode(99), true) != true {
 		t.Error("default branch should fall back to isTerminal value")
 	}
-	if ResolveColorMode(ColorMode(99), false) != false {
+	if resolveColorMode(ColorMode(99), false) != false {
 		t.Error("default branch should fall back to isTerminal value")
 	}
 }
@@ -100,7 +99,7 @@ func TestDetectTerminal(t *testing.T) {
 
 	cfg := NewColorConfig(ColorModeAuto, false)
 	cfg.DetectTerminal()
-	if !cfg.ShouldUseColor() {
+	if !cfg.shouldUseColor() {
 		t.Error("after DetectTerminal with char device, ShouldUseColor should be true")
 	}
 }
@@ -147,16 +146,16 @@ func TestIsTerminal_NonCharDevice(t *testing.T) {
 		return fakeFileInfo{mode: os.ModeNamedPipe}, nil
 	}
 
-	if IsTerminal(0) {
-		t.Error("IsTerminal should return false for a non-char-device (named pipe)")
+	if isTerminal() {
+		t.Error("isTerminal should return false for a non-char-device (named pipe)")
 	}
 }
 
 func TestTrueColorCode_ClampsBlueAbove255(t *testing.T) {
 	// Pins the `b = clamp(b, 0, 255)` assignment in TrueColorCode.
 	// Without clamping, the formatted string would contain "300" for b.
-	got := TrueColorCode(0, 0, 300)
-	want := TrueColorCode(0, 0, 255)
+	got := trueColorCode(0, 0, 300)
+	want := trueColorCode(0, 0, 255)
 	if got != want {
 		t.Errorf("TrueColorCode blue=300 must clamp to 255: got %q want %q", got, want)
 	}
@@ -170,11 +169,11 @@ func TestColorResetConstant(t *testing.T) {
 
 func TestDefaultPalette_DocNameColorCode(t *testing.T) {
 	p := DefaultCustomColorPalette()
-	tc := p.ColorCode(ColorRoleDocName, true)
-	if tc != TrueColorCode(DetailedDocNameR, DetailedDocNameG, DetailedDocNameB) {
+	tc := p.colorCode(colorRoleDocName, true)
+	if tc != trueColorCode(detailedDocNameR, detailedDocNameG, detailedDocNameB) {
 		t.Errorf("true color mismatch: got %q", tc)
 	}
-	fc := p.ColorCode(ColorRoleDocName, false)
+	fc := p.colorCode(colorRoleDocName, false)
 	if fc != "\033[36m" {
 		t.Errorf("8-color fallback mismatch: got %q", fc)
 	}

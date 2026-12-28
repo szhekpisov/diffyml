@@ -1336,7 +1336,7 @@ func TestDiffPath_IsBareDocIndex(t *testing.T) {
 		{DiffPath{"[abc]"}, false},        // non-numeric
 	}
 	for _, tt := range tests {
-		ok := tt.path.IsBareDocIndex()
+		ok := tt.path.isBareDocIndex()
 		if ok != tt.wantOk {
 			t.Errorf("DiffPath%v.IsBareDocIndex() = %v, want %v", []string(tt.path), ok, tt.wantOk)
 		}
@@ -1446,7 +1446,7 @@ func TestDiffPath_DocIndexPrefix(t *testing.T) {
 		{DiffPath{"[abc]", "spec"}, 0, DiffPath{"[abc]", "spec"}, false}, // non-numeric
 	}
 	for _, tt := range tests {
-		idx, rest, ok := tt.path.DocIndexPrefix()
+		idx, rest, ok := tt.path.docIndexPrefix()
 		if ok != tt.wantOk || idx != tt.wantIdx || fmt.Sprint(rest) != fmt.Sprint(tt.wantRest) {
 			t.Errorf("DiffPath%v.DocIndexPrefix() = (%d, %v, %v), want (%d, %v, %v)",
 				[]string(tt.path), idx, rest, ok, tt.wantIdx, tt.wantRest, tt.wantOk)
@@ -1618,7 +1618,7 @@ func TestDetailedFormatter_RenderDocumentValue_TrueColor(t *testing.T) {
 	// The "---" separator must be rendered with the truecolor white code (255,255,255),
 	// not the basic colorWhite ANSI code. This pins the TrueColor branch in
 	// renderDocumentValue.
-	wantWhite := TrueColorCode(255, 255, 255)
+	wantWhite := trueColorCode(255, 255, 255)
 	if !strings.Contains(output, wantWhite+"    ---") {
 		t.Errorf("expected '---' to be wrapped in truecolor white %q, got:\n%s", wantWhite, output)
 	}
@@ -1762,7 +1762,7 @@ func TestFormatCommaSeparated_NonSlice(t *testing.T) {
 func TestDiffPath_DocIndexPrefix_NoBracketClose(t *testing.T) {
 	// segment "[0.spec" does not match [N] format
 	path := DiffPath{"[0.spec"}
-	_, _, ok := path.DocIndexPrefix()
+	_, _, ok := path.docIndexPrefix()
 	if ok {
 		t.Error("expected false for malformed bracket segment")
 	}

@@ -405,7 +405,7 @@ func TestDetailedFormatter_ColorEnabled_EntryValueColored(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// Key and value should be colored separately (both green in 8-color mode)
-	addedColor := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, false)
+	addedColor := DefaultCustomColorPalette().colorCode(colorRoleAdded, false)
 	if !strings.Contains(output, addedColor+"    - name:"+colorReset+addedColor+" nginx") {
 		t.Errorf("expected green colored '- name:' + ' nginx', got: %q", output)
 	}
@@ -436,7 +436,7 @@ func TestDetailedFormatter_ColorEnabled_NestedEntryValueColored(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// All nested value lines should be colored green
-	addedColor := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, false)
+	addedColor := DefaultCustomColorPalette().colorCode(colorRoleAdded, false)
 	colorCount := strings.Count(output, addedColor)
 	// Should color: descriptor line, name: myapp, config:, host: localhost, port: 8080
 	if colorCount < 4 {
@@ -485,7 +485,7 @@ func TestDetailedFormatter_ColorEnabled_ListEntryValueColored(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// List entries should have colored prefix and value (both green in 8-color mode)
-	addedColor := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, false)
+	addedColor := DefaultCustomColorPalette().colorCode(colorRoleAdded, false)
 	if !strings.Contains(output, addedColor+"    -"+colorReset+addedColor+" alpha") {
 		t.Errorf("expected green colored '- alpha' list item, got: %q", output)
 	}
@@ -508,7 +508,7 @@ func TestDetailedFormatter_ColorEnabled_OrderChangeWasRed(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	removedColor := DefaultCustomColorPalette().ColorCode(ColorRoleRemoved, false)
+	removedColor := DefaultCustomColorPalette().colorCode(colorRoleRemoved, false)
 	// "- " line should be in removal (red) color
 	if !strings.Contains(output, removedColor+"    - ") {
 		t.Errorf("expected red color on '- ' line, got: %q", output)
@@ -530,7 +530,7 @@ func TestDetailedFormatter_ColorEnabled_OrderChangeNowGreen(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	addedColor := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, false)
+	addedColor := DefaultCustomColorPalette().colorCode(colorRoleAdded, false)
 	// "+ " line should be in addition (green) color
 	if !strings.Contains(output, addedColor+"    + ") {
 		t.Errorf("expected green color on '+ ' line, got: %q", output)
@@ -608,13 +608,13 @@ func TestDetailedFormatter_Integration_AllDiffTypesColored(t *testing.T) {
 	}
 
 	// 3. Entry values colored (key and value separately, both green in 8-color mode)
-	addedColor := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, false)
+	addedColor := DefaultCustomColorPalette().colorCode(colorRoleAdded, false)
 	if !strings.Contains(output, addedColor+"    - name:"+colorReset+addedColor+" nginx") {
 		t.Errorf("expected green colored entry value lines, got: %q", output)
 	}
 
 	// 4. Red on - line, green on + line (order change)
-	removedColor := DefaultCustomColorPalette().ColorCode(ColorRoleRemoved, false)
+	removedColor := DefaultCustomColorPalette().colorCode(colorRoleRemoved, false)
 	if !strings.Contains(output, removedColor+"    - ") {
 		t.Errorf("expected red color on '- ' line, got: %q", output)
 	}
@@ -704,7 +704,7 @@ func TestDetailedFormatter_Integration_TrueColorBoldItalicCombination(t *testing
 	}
 
 	// Italic type names within true color yellow descriptor
-	trueYellow := DefaultCustomColorPalette().ColorCode(ColorRoleModified, true)
+	trueYellow := DefaultCustomColorPalette().colorCode(colorRoleModified, true)
 	if !strings.Contains(output, trueYellow) {
 		t.Errorf("expected true color yellow for type change descriptor, got: %q", output)
 	}
@@ -720,8 +720,8 @@ func TestDetailedFormatter_Integration_TrueColorBoldItalicCombination(t *testing
 	}
 
 	// True color red/green on order change -/+ (single-color, not palette)
-	trueRed := DefaultCustomColorPalette().ColorCode(ColorRoleRemoved, true)
-	trueGreen := DefaultCustomColorPalette().ColorCode(ColorRoleAdded, true)
+	trueRed := DefaultCustomColorPalette().colorCode(colorRoleRemoved, true)
+	trueGreen := DefaultCustomColorPalette().colorCode(colorRoleAdded, true)
 	if !strings.Contains(output, trueRed+"    - ") {
 		t.Errorf("expected true color red on '- ' line, got: %q", output)
 	}
@@ -734,7 +734,7 @@ func TestDetailedFormatter_Integration_AutoColorModeNoTerminal(t *testing.T) {
 	// When auto color mode resolves to no-color (stdout is not a terminal),
 	// the output should contain zero ANSI escape sequences
 	cfg := NewColorConfig(ColorModeAuto, true)
-	cfg.SetIsTerminal(false)
+	cfg.isTerminal = false
 
 	opts := DefaultFormatOptions()
 	cfg.ToFormatOptions(opts)
@@ -1146,8 +1146,8 @@ func TestDetailedFormatter_TrueColor_InlineDiffDimmed(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// Should have dimmed color for unchanged parts (blended toward gray)
-	dimRed := TrueColorCode((DetailedRedR+128)/2, (DetailedRedG+128)/2, (DetailedRedB+128)/2)
-	dimGreen := TrueColorCode((DetailedGreenR+128)/2, (DetailedGreenG+128)/2, (DetailedGreenB+128)/2)
+	dimRed := trueColorCode((detailedRedR+128)/2, (detailedRedG+128)/2, (detailedRedB+128)/2)
+	dimGreen := trueColorCode((detailedGreenR+128)/2, (detailedGreenG+128)/2, (detailedGreenB+128)/2)
 	if !strings.Contains(output, dimRed) {
 		t.Errorf("expected dimmed red for unchanged parts of old value, got: %q", output)
 	}

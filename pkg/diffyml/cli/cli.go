@@ -261,7 +261,7 @@ func (c *CLIConfig) ParseArgs(args []string) error {
 	}
 
 	// Load and apply config file (CLI flags override config values).
-	var fc *FileConfig
+	var fc *fileConfig
 	configPath, err := findConfigFile(c.ConfigFile)
 	if err != nil {
 		return err
@@ -382,8 +382,8 @@ func reorderArgs(args []string, fs *flag.FlagSet) []string {
 	return append(flags, positional...)
 }
 
-// ToCompareOptions converts CLI config to comparison Options.
-func (c *CLIConfig) ToCompareOptions() *diffyml.Options {
+// toCompareOptions converts CLI config to comparison Options.
+func (c *CLIConfig) toCompareOptions() *diffyml.Options {
 	return &diffyml.Options{
 		IgnoreOrderChanges:      c.IgnoreOrderChanges,
 		IgnoreWhitespaceChanges: c.IgnoreWhitespaceChanges,
@@ -403,15 +403,15 @@ func (c *CLIConfig) ToCompareOptions() *diffyml.Options {
 	}
 }
 
-// ToFilterOptions converts CLI config to FilterOptions.
+// toFilterOptions converts CLI config to FilterOptions.
 // When --neat is set, the curated neat bundle is prepended to ExcludeRegexp,
 // followed by --neat-strip-path entries, then user-supplied --exclude-regexp.
 // Filtering is OR-of-patterns so order does not affect which diffs survive,
 // but neat-first ordering keeps --neat-explain reporting stable.
-func (c *CLIConfig) ToFilterOptions() *diffyml.FilterOptions {
+func (c *CLIConfig) toFilterOptions() *diffyml.FilterOptions {
 	excludeRegexp := c.ExcludeRegexp
 	if c.Neat {
-		neat := diffyml.BuildNeatExcludeRegexp(c.ToNeatOptions())
+		neat := diffyml.BuildNeatExcludeRegexp(c.toNeatOptions())
 		excludeRegexp = slices.Concat(neat, c.NeatStripPath, excludeRegexp)
 	}
 	return &diffyml.FilterOptions{
@@ -423,9 +423,9 @@ func (c *CLIConfig) ToFilterOptions() *diffyml.FilterOptions {
 	}
 }
 
-// ToNeatOptions returns the diffyml.NeatOptions implied by the CLI flags.
+// toNeatOptions returns the diffyml.NeatOptions implied by the CLI flags.
 // Only meaningful when c.Neat is true.
-func (c *CLIConfig) ToNeatOptions() diffyml.NeatOptions {
+func (c *CLIConfig) toNeatOptions() diffyml.NeatOptions {
 	return diffyml.NeatOptions{
 		K8s:    true,
 		Status: !c.NoNeatStatus,
@@ -435,8 +435,8 @@ func (c *CLIConfig) ToNeatOptions() diffyml.NeatOptions {
 	}
 }
 
-// ToMaskOptions converts CLI config to MaskOptions.
-func (c *CLIConfig) ToMaskOptions() diffyml.MaskOptions {
+// toMaskOptions converts CLI config to MaskOptions.
+func (c *CLIConfig) toMaskOptions() diffyml.MaskOptions {
 	return diffyml.MaskOptions{
 		MaskSecrets:           c.MaskSecrets,
 		MaskPaths:             c.MaskPaths,
@@ -446,8 +446,8 @@ func (c *CLIConfig) ToMaskOptions() diffyml.MaskOptions {
 	}
 }
 
-// ToFormatOptions converts CLI config to FormatOptions.
-func (c *CLIConfig) ToFormatOptions() *diffyml.FormatOptions {
+// toFormatOptions converts CLI config to FormatOptions.
+func (c *CLIConfig) toFormatOptions() *diffyml.FormatOptions {
 	return &diffyml.FormatOptions{
 		OmitHeader:       c.OmitHeader,
 		UseGoPatchStyle:  c.UseGoPatchStyle,
@@ -517,9 +517,9 @@ func (c *CLIConfig) Usage() string {
 	return sb.String()
 }
 
-// Validate validates the CLI configuration.
+// validate validates the CLI configuration.
 // Returns an error if any configuration is invalid.
-func (c *CLIConfig) Validate() error {
+func (c *CLIConfig) validate() error {
 	// Validate file arguments
 	if c.FromFile == "" {
 		return fmt.Errorf("missing 'from' file argument")
@@ -529,7 +529,7 @@ func (c *CLIConfig) Validate() error {
 	}
 
 	// Validate output format
-	if err := ValidateOutputFormat(c.Output); err != nil {
+	if err := validateOutputFormat(c.Output); err != nil {
 		return err
 	}
 
@@ -544,16 +544,16 @@ func (c *CLIConfig) Validate() error {
 	}
 
 	// Validate regex patterns
-	if err := ValidateRegexPatterns(c.FilterRegexp, "filter-regexp"); err != nil {
+	if err := validateRegexPatterns(c.FilterRegexp, "filter-regexp"); err != nil {
 		return err
 	}
-	if err := ValidateRegexPatterns(c.ExcludeRegexp, "exclude-regexp"); err != nil {
+	if err := validateRegexPatterns(c.ExcludeRegexp, "exclude-regexp"); err != nil {
 		return err
 	}
-	if err := ValidateRegexPatterns(c.MaskPathRegexp, "mask-path-regexp"); err != nil {
+	if err := validateRegexPatterns(c.MaskPathRegexp, "mask-path-regexp"); err != nil {
 		return err
 	}
-	if err := ValidateRegexPatterns(c.NeatStripPath, "neat-strip-path"); err != nil {
+	if err := validateRegexPatterns(c.NeatStripPath, "neat-strip-path"); err != nil {
 		return err
 	}
 
@@ -570,16 +570,16 @@ func (c *CLIConfig) Validate() error {
 	return nil
 }
 
-// ValidateOutputFormat checks if the output format name is valid.
+// validateOutputFormat checks if the output format name is valid.
 // Returns an error listing valid options if the format is invalid.
-func ValidateOutputFormat(format string) error {
+func validateOutputFormat(format string) error {
 	_, err := diffyml.FormatterByName(format)
 	return err
 }
 
-// ValidateRegexPatterns validates a list of regex patterns.
+// validateRegexPatterns validates a list of regex patterns.
 // Returns an error with the invalid pattern and flag name if any pattern is invalid.
-func ValidateRegexPatterns(patterns []string, flagName string) error {
+func validateRegexPatterns(patterns []string, flagName string) error {
 	for _, pattern := range patterns {
 		_, err := regexp.Compile(pattern)
 		if err != nil {
@@ -599,7 +599,7 @@ const (
 	ExitCodeError = 255
 )
 
-// DetermineExitCode returns the appropriate exit code based on execution results.
+// determineExitCode returns the appropriate exit code based on execution results.
 // When setExitCode is true (-s flag):
 //   - Returns 0 when no differences found
 //   - Returns 1 when differences detected
@@ -608,7 +608,7 @@ const (
 // When setExitCode is false:
 //   - Returns 0 on success regardless of differences
 //   - Returns 255 on program errors
-func DetermineExitCode(setExitCode bool, diffCount int, err error) int {
+func determineExitCode(setExitCode bool, diffCount int, err error) int {
 	// Error always takes precedence
 	if err != nil {
 		return ExitCodeError
@@ -633,8 +633,8 @@ type ExitResult struct {
 	Err  error
 }
 
-// NewExitResult creates a new ExitResult.
-func NewExitResult(code int, err error) *ExitResult {
+// newExitResult creates a new ExitResult.
+func newExitResult(code int, err error) *ExitResult {
 	return &ExitResult{
 		Code: code,
 		Err:  err,
@@ -647,17 +647,17 @@ type RunConfig struct {
 	Stdout io.Writer
 	// Stderr is the writer for error output.
 	Stderr io.Writer
-	// FromContent is optional pre-loaded content for 'from' file (for testing).
-	FromContent []byte
-	// ToContent is optional pre-loaded content for 'to' file (for testing).
-	ToContent []byte
-	// FilePairs is optional in-memory file pairs for directory-mode testing.
+	// fromContent is optional pre-loaded content for 'from' file (for testing).
+	fromContent []byte
+	// toContent is optional pre-loaded content for 'to' file (for testing).
+	toContent []byte
+	// filePairs is optional in-memory file pairs for directory-mode testing.
 	// Key: filename; Value: [0]=from content, [1]=to content.
 	// nil content at [0] means file absent in from-dir.
 	// nil content at [1] means file absent in to-dir.
-	FilePairs map[string][2][]byte
-	// SummaryAPIURL overrides the Anthropic API URL (for testing).
-	SummaryAPIURL string
+	filePairs map[string][2][]byte
+	// summaryAPIURL overrides the Anthropic API URL (for testing).
+	summaryAPIURL string
 }
 
 // NewRunConfig creates a new RunConfig with default values.
@@ -673,8 +673,8 @@ func loadContents(cfg *CLIConfig, rc *RunConfig) ([]byte, []byte, error) {
 	var fromContent, toContent []byte
 	var err error
 
-	if rc.FromContent != nil {
-		fromContent = rc.FromContent
+	if rc.fromContent != nil {
+		fromContent = rc.fromContent
 	} else {
 		fromContent, err = diffyml.LoadContent(cfg.FromFile)
 		if err != nil {
@@ -682,8 +682,8 @@ func loadContents(cfg *CLIConfig, rc *RunConfig) ([]byte, []byte, error) {
 		}
 	}
 
-	if rc.ToContent != nil {
-		toContent = rc.ToContent
+	if rc.toContent != nil {
+		toContent = rc.toContent
 	} else {
 		toContent, err = diffyml.LoadContent(cfg.ToFile)
 		if err != nil {
@@ -696,11 +696,11 @@ func loadContents(cfg *CLIConfig, rc *RunConfig) ([]byte, []byte, error) {
 
 // writeNeatExplain prints which neat regexes fired and their hit counts to w.
 // Patterns with zero hits are suppressed. report.ExcludeHits[0:len(patterns)]
-// is positionally aligned with NeatPatterns(opts) because ToFilterOptions
+// is positionally aligned with NeatPatterns(opts) because toFilterOptions
 // prepends the neat bundle to FilterOptions.ExcludeRegexp — and
 // FilterDiffsWithRegexpReport allocates ExcludeHits to match that length.
 func writeNeatExplain(w io.Writer, cfg *CLIConfig, report *diffyml.FilterReport) {
-	patterns := diffyml.NeatPatterns(cfg.ToNeatOptions())
+	patterns := diffyml.NeatPatterns(cfg.toNeatOptions())
 	type entry struct {
 		profile diffyml.NeatProfile
 		label   string
@@ -737,7 +737,7 @@ func setupFormatting(cfg *CLIConfig) (diffyml.Formatter, *diffyml.FormatOptions,
 		return nil, nil, err
 	}
 
-	formatOpts := cfg.ToFormatOptions()
+	formatOpts := cfg.toFormatOptions()
 	colorMode, _ := diffyml.ParseColorMode(cfg.Color)
 	trueColorMode, _ := diffyml.ParseColorMode(cfg.TrueColor)
 	useTrueColor := trueColorMode == diffyml.ColorModeAlways ||
@@ -787,11 +787,11 @@ func emitSummary(
 	if len(groups) == 0 {
 		return
 	}
-	summarizer := NewSummarizer(cfg.SummaryModel)
-	if rc.SummaryAPIURL != "" {
-		summarizer.apiURL = rc.SummaryAPIURL
+	s := newSummarizer(cfg.SummaryModel)
+	if rc.summaryAPIURL != "" {
+		s.apiURL = rc.summaryAPIURL
 	}
-	summary, err := summarizer.Summarize(context.Background(), groups)
+	summary, err := s.summarize(context.Background(), groups)
 	if err != nil {
 		if fallback != nil {
 			fallback()
@@ -814,14 +814,14 @@ func runComparison(cfg *CLIConfig, rc *RunConfig, fromContent, toContent []byte,
 	}
 	diffs, err := compareMaskFilter(
 		fromContent, toContent,
-		cfg.ToCompareOptions(), cfg.ToMaskOptions(), cfg.ToFilterOptions(),
+		cfg.toCompareOptions(), cfg.toMaskOptions(), cfg.toFilterOptions(),
 		filterReport,
 	)
 	if err != nil {
 		if !cfg.GitExternalDiff {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
 		}
-		return NewExitResult(ExitCodeError, err)
+		return newExitResult(ExitCodeError, err)
 	}
 	if filterReport != nil {
 		writeNeatExplain(rc.Stderr, cfg, filterReport)
@@ -852,8 +852,8 @@ func runComparison(cfg *CLIConfig, rc *RunConfig, fromContent, toContent []byte,
 	}
 
 	// Determine exit code
-	exitCode := DetermineExitCode(cfg.SetExitCode, len(diffs), nil)
-	return NewExitResult(exitCode, nil)
+	exitCode := determineExitCode(cfg.SetExitCode, len(diffs), nil)
+	return newExitResult(exitCode, nil)
 }
 
 // Run executes the main comparison flow with the given configuration.
@@ -866,25 +866,25 @@ func Run(cfg *CLIConfig, rc *RunConfig) *ExitResult {
 	// Handle help flag
 	if cfg.ShowHelp {
 		fmt.Fprint(rc.Stdout, cfg.Usage())
-		return NewExitResult(ExitCodeSuccess, nil)
+		return newExitResult(ExitCodeSuccess, nil)
 	}
 
 	// In git external diff mode, skip non-YAML files with a warning
 	if cfg.GitExternalDiff && !isYAMLFile(cfg.GitDisplayPath) {
 		fmt.Fprintf(rc.Stderr, "Warning: skipping non-YAML file %s\n", cfg.GitDisplayPath)
-		return NewExitResult(ExitCodeSuccess, nil)
+		return newExitResult(ExitCodeSuccess, nil)
 	}
 
 	// Validate configuration (unless using pre-loaded content for testing)
-	if rc.FromContent == nil && rc.ToContent == nil {
-		if err := cfg.Validate(); err != nil {
+	if rc.fromContent == nil && rc.toContent == nil {
+		if err := cfg.validate(); err != nil {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-			return NewExitResult(ExitCodeError, err)
+			return newExitResult(ExitCodeError, err)
 		}
 	}
 
 	// Directory detection (skip when test content is pre-loaded)
-	if rc.FromContent == nil && rc.ToContent == nil && rc.FilePairs == nil {
+	if rc.fromContent == nil && rc.toContent == nil && rc.filePairs == nil {
 		fromIsDir := diffyml.IsDirectory(cfg.FromFile)
 		toIsDir := diffyml.IsDirectory(cfg.ToFile)
 
@@ -894,14 +894,14 @@ func Run(cfg *CLIConfig, rc *RunConfig) *ExitResult {
 		if fromIsDir != toIsDir {
 			err := fmt.Errorf("both arguments must be the same type (both files or both directories)")
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-			return NewExitResult(ExitCodeError, err)
+			return newExitResult(ExitCodeError, err)
 		}
 	}
 
 	formatter, formatOpts, err := setupFormatting(cfg)
 	if err != nil {
 		fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-		return NewExitResult(ExitCodeError, err)
+		return newExitResult(ExitCodeError, err)
 	}
 
 	// In git external diff mode:
@@ -931,7 +931,7 @@ func Run(cfg *CLIConfig, rc *RunConfig) *ExitResult {
 		if !cfg.GitExternalDiff {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
 		}
-		return gitExternalDiffGuard(cfg, rc, NewExitResult(ExitCodeError, err))
+		return gitExternalDiffGuard(cfg, rc, newExitResult(ExitCodeError, err))
 	}
 
 	// In git external diff mode, print a file header so multi-file output
@@ -963,7 +963,7 @@ func Run(cfg *CLIConfig, rc *RunConfig) *ExitResult {
 func gitExternalDiffGuard(cfg *CLIConfig, rc *RunConfig, result *ExitResult) *ExitResult {
 	if cfg.GitExternalDiff && result.Code == ExitCodeError {
 		fmt.Fprintf(rc.Stderr, "Warning: skipping %s: %v\n", cfg.GitDisplayPath, result.Err)
-		return NewExitResult(ExitCodeSuccess, nil)
+		return newExitResult(ExitCodeSuccess, nil)
 	}
 	return result
 }

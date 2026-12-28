@@ -433,7 +433,7 @@ func TestApplyFileConfig_StringFields(t *testing.T) {
 	cfg := NewCLIConfig()
 	output := "compact"
 	color := "always"
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Output: &output,
 		Color:  &color,
 	}
@@ -452,7 +452,7 @@ func TestApplyFileConfig_BoolFields(t *testing.T) {
 	ignoreOrder := true
 	swap := true
 	unchanged := true
-	fc := &FileConfig{
+	fc := &fileConfig{
 		IgnoreOrderChanges: &ignoreOrder,
 		Swap:               &swap,
 		Unchanged:          &unchanged,
@@ -475,7 +475,7 @@ func TestApplyFileConfig_RemainingScalarAndMaskFields(t *testing.T) {
 	enabled := true
 	trueColor := "always"
 	maskPlaceholder := "[MASKED]"
-	fc := &FileConfig{
+	fc := &fileConfig{
 		TrueColor:               &trueColor,
 		IgnoreWhitespaceChanges: &enabled,
 		FormatStrings:           &enabled,
@@ -542,7 +542,7 @@ func TestApplyFileConfig_BoolDefaultTrue_ConfigSetsFalse(t *testing.T) {
 
 	detectK8s := false
 	detectRenames := false
-	fc := &FileConfig{
+	fc := &fileConfig{
 		DetectKubernetes: &detectK8s,
 		DetectRenames:    &detectRenames,
 	}
@@ -561,7 +561,7 @@ func TestApplyFileConfig_CLIOverridesConfig(t *testing.T) {
 	cfg.Output = "github" // CLI set this
 
 	output := "compact" // config wants this
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Output: &output,
 	}
 	// "output" was explicitly set on CLI
@@ -577,7 +577,7 @@ func TestApplyFileConfig_CLIShortFlagOverridesConfig(t *testing.T) {
 	cfg.Output = "github"
 
 	output := "compact"
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Output: &output,
 	}
 	// Short flag "o" was explicitly set on CLI
@@ -594,7 +594,7 @@ func TestApplyFileConfig_CLIOverridesBoolDefaultTrue(t *testing.T) {
 	cfg.DetectKubernetes = false
 
 	detectK8s := true // config wants true
-	fc := &FileConfig{
+	fc := &fileConfig{
 		DetectKubernetes: &detectK8s,
 	}
 	cfg.applyFileConfig(fc, map[string]bool{"detect-kubernetes": true})
@@ -611,7 +611,7 @@ func TestApplyFileConfig_CLIOverridesUnchanged(t *testing.T) {
 	cfg.Unchanged = false // CLI explicitly set --unchanged=false
 
 	unchanged := true // config wants true
-	fc := &FileConfig{Unchanged: &unchanged}
+	fc := &fileConfig{Unchanged: &unchanged}
 	cfg.applyFileConfig(fc, map[string]bool{"unchanged": true})
 
 	if cfg.Unchanged {
@@ -621,7 +621,7 @@ func TestApplyFileConfig_CLIOverridesUnchanged(t *testing.T) {
 
 func TestApplyFileConfig_SliceFields_ConfigOnly(t *testing.T) {
 	cfg := NewCLIConfig()
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Filter:  []string{"metadata", "spec"},
 		Exclude: []string{"status"},
 	}
@@ -639,7 +639,7 @@ func TestApplyFileConfig_SliceFields_CLIOverrides(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.Filter = []string{"cli-filter"} // CLI set this
 
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Filter: []string{"config-filter1", "config-filter2"},
 	}
 	cfg.applyFileConfig(fc, map[string]bool{"filter": true})
@@ -652,7 +652,7 @@ func TestApplyFileConfig_SliceFields_CLIOverrides(t *testing.T) {
 func TestApplyFileConfig_IntField(t *testing.T) {
 	cfg := NewCLIConfig()
 	lines := 10
-	fc := &FileConfig{
+	fc := &fileConfig{
 		MultiLineContextLines: &lines,
 	}
 	cfg.applyFileConfig(fc, map[string]bool{})
@@ -667,7 +667,7 @@ func TestApplyFileConfig_IntField_CLIOverrides(t *testing.T) {
 	cfg.MultiLineContextLines = 2
 
 	lines := 10
-	fc := &FileConfig{
+	fc := &fileConfig{
 		MultiLineContextLines: &lines,
 	}
 	cfg.applyFileConfig(fc, map[string]bool{"multi-line-context-lines": true})
@@ -683,7 +683,7 @@ func TestApplyFileConfig_ChrootFields(t *testing.T) {
 	chrootFrom := "from-root"
 	chrootTo := "to-root"
 	chrootList := true
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Chroot:                &chroot,
 		ChrootFrom:            &chrootFrom,
 		ChrootTo:              &chrootTo,
@@ -709,7 +709,7 @@ func TestApplyFileConfig_SummaryFields(t *testing.T) {
 	cfg := NewCLIConfig()
 	summary := true
 	model := "claude-sonnet-4-20250514"
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Summary:      &summary,
 		SummaryModel: &model,
 	}
@@ -725,7 +725,7 @@ func TestApplyFileConfig_SummaryFields(t *testing.T) {
 
 func TestApplyFileConfig_AllFilterTypes(t *testing.T) {
 	cfg := NewCLIConfig()
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Filter:                []string{"f1"},
 		Exclude:               []string{"e1"},
 		FilterRegexp:          []string{"^fr"},
@@ -760,7 +760,7 @@ func TestApplyFileConfig_EmptySlicesDoNotOverride(t *testing.T) {
 	cfg.AdditionalIdentifiers = []string{"existing-id"}
 
 	// Config has explicit empty slices — should NOT wipe out existing values
-	fc := &FileConfig{
+	fc := &fileConfig{
 		Filter:                []string{},
 		Exclude:               []string{},
 		FilterRegexp:          []string{},
@@ -791,7 +791,7 @@ func TestApplyFileConfig_EmptyMaskSlicesDoNotOverride(t *testing.T) {
 	cfg.MaskPaths = []string{"existing-mask-path"}
 	cfg.MaskPathRegexp = []string{"existing-mask-regexp"}
 
-	fc := &FileConfig{
+	fc := &fileConfig{
 		MaskPaths:      []string{},
 		MaskPathRegexp: []string{},
 	}
@@ -1110,7 +1110,7 @@ func TestParseArgs_ConfigFileEmptyNoError(t *testing.T) {
 func TestApplyFileConfig_Neat_EnabledTrueSetsCLINeat(t *testing.T) {
 	cfg := NewCLIConfig()
 	enabled := true
-	fc := &FileConfig{Neat: &NeatFileConfig{Enabled: &enabled}}
+	fc := &fileConfig{Neat: &neatFileConfig{Enabled: &enabled}}
 	cfg.applyFileConfig(fc, map[string]bool{})
 
 	if !cfg.Neat {
@@ -1125,31 +1125,31 @@ func TestApplyFileConfig_Neat_EnabledTrueSetsCLINeat(t *testing.T) {
 func TestApplyFileConfig_Neat_PolarityInversion(t *testing.T) {
 	tests := []struct {
 		name      string
-		setConfig func(*NeatFileConfig)
+		setConfig func(*neatFileConfig)
 		check     func(*CLIConfig) bool
 		field     string
 	}{
 		{
 			"helm: false sets NoNeatHelm",
-			func(n *NeatFileConfig) { f := false; n.Helm = &f },
+			func(n *neatFileConfig) { f := false; n.Helm = &f },
 			func(c *CLIConfig) bool { return c.NoNeatHelm },
 			"NoNeatHelm",
 		},
 		{
 			"argocd: false sets NoNeatArgoCD",
-			func(n *NeatFileConfig) { f := false; n.ArgoCD = &f },
+			func(n *neatFileConfig) { f := false; n.ArgoCD = &f },
 			func(c *CLIConfig) bool { return c.NoNeatArgoCD },
 			"NoNeatArgoCD",
 		},
 		{
 			"flux: false sets NoNeatFlux",
-			func(n *NeatFileConfig) { f := false; n.Flux = &f },
+			func(n *neatFileConfig) { f := false; n.Flux = &f },
 			func(c *CLIConfig) bool { return c.NoNeatFlux },
 			"NoNeatFlux",
 		},
 		{
 			"status: false sets NoNeatStatus",
-			func(n *NeatFileConfig) { f := false; n.Status = &f },
+			func(n *neatFileConfig) { f := false; n.Status = &f },
 			func(c *CLIConfig) bool { return c.NoNeatStatus },
 			"NoNeatStatus",
 		},
@@ -1157,9 +1157,9 @@ func TestApplyFileConfig_Neat_PolarityInversion(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := NewCLIConfig()
-			n := &NeatFileConfig{}
+			n := &neatFileConfig{}
 			tt.setConfig(n)
-			fc := &FileConfig{Neat: n}
+			fc := &fileConfig{Neat: n}
 			cfg.applyFileConfig(fc, map[string]bool{})
 
 			if !tt.check(cfg) {
@@ -1174,7 +1174,7 @@ func TestApplyFileConfig_Neat_PolarityInversion(t *testing.T) {
 func TestApplyFileConfig_Neat_TrueLeavesNoFlagFalse(t *testing.T) {
 	cfg := NewCLIConfig()
 	helm := true
-	fc := &FileConfig{Neat: &NeatFileConfig{Helm: &helm}}
+	fc := &fileConfig{Neat: &neatFileConfig{Helm: &helm}}
 	cfg.applyFileConfig(fc, map[string]bool{})
 
 	if cfg.NoNeatHelm {
@@ -1185,7 +1185,7 @@ func TestApplyFileConfig_Neat_TrueLeavesNoFlagFalse(t *testing.T) {
 func TestApplyFileConfig_Neat_StripPathAndExplain(t *testing.T) {
 	cfg := NewCLIConfig()
 	explain := true
-	fc := &FileConfig{Neat: &NeatFileConfig{
+	fc := &fileConfig{Neat: &neatFileConfig{
 		StripPath: []string{`^foo$`, `^bar$`},
 		Explain:   &explain,
 	}}
@@ -1204,7 +1204,7 @@ func TestApplyFileConfig_Neat_CLIOverridesConfig(t *testing.T) {
 	cfg.NoNeatHelm = false // CLI: --no-neat-helm not set (or =false)
 
 	helm := false // config wants to drop helm (NoNeatHelm=true)
-	fc := &FileConfig{Neat: &NeatFileConfig{Helm: &helm}}
+	fc := &fileConfig{Neat: &neatFileConfig{Helm: &helm}}
 	// "no-neat-helm" was explicitly set on CLI
 	cfg.applyFileConfig(fc, map[string]bool{"no-neat-helm": true})
 
@@ -1215,7 +1215,7 @@ func TestApplyFileConfig_Neat_CLIOverridesConfig(t *testing.T) {
 
 func TestApplyFileConfig_Neat_NilLeavesDefaults(t *testing.T) {
 	cfg := NewCLIConfig()
-	fc := &FileConfig{} // no Neat block at all
+	fc := &fileConfig{} // no Neat block at all
 	cfg.applyFileConfig(fc, map[string]bool{})
 
 	if cfg.Neat || cfg.NoNeatHelm || cfg.NoNeatArgoCD || cfg.NoNeatFlux || cfg.NoNeatStatus || cfg.NeatExplain {

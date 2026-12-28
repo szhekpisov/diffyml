@@ -91,8 +91,8 @@ func runFixture(t *testing.T, dir string) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = fromContent
-	rc.ToContent = toContent
+	rc.fromContent = fromContent
+	rc.toContent = toContent
 
 	result := Run(cfg, rc)
 	if result.Err != nil {

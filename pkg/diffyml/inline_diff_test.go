@@ -278,9 +278,9 @@ func TestRenderInlineSegments_AllUnchanged(t *testing.T) {
 
 func TestDimColorCode_TrueColor(t *testing.T) {
 	opts := &FormatOptions{Color: true, TrueColor: true}
-	got := dimColorCode(ColorRoleRemoved, opts)
+	got := dimColorCode(colorRoleRemoved, opts)
 	// Default removed: RGB(185, 49, 27) → dim: ((185+128)/2, (49+128)/2, (27+128)/2) = (156, 88, 77)
-	want := TrueColorCode(156, 88, 77)
+	want := trueColorCode(156, 88, 77)
 	if got != want {
 		t.Errorf("TrueColor dim removed: got %q, want %q", got, want)
 	}
@@ -288,9 +288,9 @@ func TestDimColorCode_TrueColor(t *testing.T) {
 
 func TestDimColorCode_TrueColorAdded(t *testing.T) {
 	opts := &FormatOptions{Color: true, TrueColor: true}
-	got := dimColorCode(ColorRoleAdded, opts)
+	got := dimColorCode(colorRoleAdded, opts)
 	// Default added: RGB(88, 191, 56) → dim: ((88+128)/2, (191+128)/2, (56+128)/2) = (108, 159, 92)
-	want := TrueColorCode(108, 159, 92)
+	want := trueColorCode(108, 159, 92)
 	if got != want {
 		t.Errorf("TrueColor dim added: got %q, want %q", got, want)
 	}
@@ -298,7 +298,7 @@ func TestDimColorCode_TrueColorAdded(t *testing.T) {
 
 func TestDimColorCode_8Color(t *testing.T) {
 	opts := &FormatOptions{Color: true, TrueColor: false}
-	got := dimColorCode(ColorRoleRemoved, opts)
+	got := dimColorCode(colorRoleRemoved, opts)
 	if got != colorRed {
 		t.Errorf("8-color dim removed: got %q, want %q", got, colorRed)
 	}
@@ -310,8 +310,8 @@ func TestDimColorCode_CustomPalette(t *testing.T) {
 	palette.Removed = custom
 	opts := &FormatOptions{Color: true, TrueColor: true, Palette: palette}
 
-	got := dimColorCode(ColorRoleRemoved, opts)
-	want := TrueColorCode((200+128)/2, (100+128)/2, (50+128)/2)
+	got := dimColorCode(colorRoleRemoved, opts)
+	want := trueColorCode((200+128)/2, (100+128)/2, (50+128)/2)
 	if got != want {
 		t.Errorf("custom TrueColor dim: got %q, want %q", got, want)
 	}

@@ -9,8 +9,8 @@
 // The central entry point is [Compare].  It accepts two byte slices of YAML
 // content (single- or multi-document) and returns a slice of [Difference]
 // values.  Each Difference carries the dot-notation path, the type of change
-// ([DiffAdded], [DiffRemoved], [DiffModified], [DiffOrderChanged]) and the
-// old/new values.
+// ([DiffAdded], [DiffRemoved], [DiffModified], [DiffOrderChanged], or
+// [DiffUnchanged] in inverse mode) and the old/new values.
 //
 //	diffs, err := diffyml.Compare(oldYAML, newYAML, nil)
 //	for _, d := range diffs {
@@ -18,8 +18,9 @@
 //	}
 //
 // Pass an [Options] struct to control comparison behaviour: ignore list order,
-// ignore whitespace, enable Kubernetes-aware matching, detect renames, navigate
-// to a subtree via chroot, and more.
+// ignore whitespace, enable Kubernetes-aware matching, detect renames, emit
+// equal keys via inverse diff ([Options].Unchanged), navigate to a subtree via
+// chroot, and more.
 //
 // # Loading content
 //
@@ -46,16 +47,32 @@
 //
 // All formatters implement the [Formatter] interface.  Use [FormatterByName]
 // to obtain a formatter by string name, and [DefaultFormatOptions] for
-// sensible defaults.
+// sensible defaults.  Set [FormatOptions].Palette to a [CustomColorPalette]
+// (constructed from [DefaultCustomColorPalette] or partially populated with
+// [CustomColor] values parsed by [ParseColor]) to override ANSI/true-color
+// output hues.
 //
 //	f, _ := diffyml.FormatterByName("compact")
 //	fmt.Print(f.Format(diffs, diffyml.DefaultFormatOptions()))
 //
-// # Filtering
+// # Filtering and neat mode
 //
-// [FilterDiffs] selects or excludes differences by exact path prefix.
-// [FilterDiffsWithRegexp] adds regular-expression support.  Both accept a
-// [FilterOptions] struct.
+// [FilterDiffs] selects or excludes differences by exact path prefix (ignoring
+// regex fields on [FilterOptions]).  [FilterDiffsWithRegexp] adds regular-expression
+// support, and [FilterDiffsWithRegexpReport] additionally records per-pattern
+// exclusion counts in a [FilterReport].
+//
+// For Kubernetes, Helm, ArgoCD, and Flux manifests, [NeatPatterns] and
+// [BuildNeatExcludeRegexp] provide curated noise-exclusion regex bundles
+// selected by [NeatOptions] (see [DefaultNeatOptions]).  Each [NeatPattern]
+// carries a [NeatProfile] label suitable for reporting which rules fired.
+//
+// # Masking sensitive values
+//
+// [MaskDifferences] redacts sensitive values in-place before formatting,
+// configured by [MaskOptions].  It can auto-mask Kubernetes Secret data and
+// stringData fields as well as custom path prefixes and regexes, substituting
+// [DefaultMaskPlaceholder] (or a custom placeholder).
 //
 // # Kubernetes awareness
 //

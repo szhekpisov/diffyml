@@ -142,13 +142,13 @@ func renderInlineSegments(sb *strings.Builder, segments []inlineSegment, baseCol
 // dimColorCode returns a dimmed color code for unchanged inline diff segments.
 // In TrueColor mode, blends the role's RGB 50% toward neutral gray.
 // In 8-color mode, returns the base ANSI code (bold/normal contrast suffices).
-func dimColorCode(role ColorRole, opts *FormatOptions) string {
+func dimColorCode(role colorRole, opts *FormatOptions) string {
 	p := resolvedPalette(opts)
 	c := p.colorForRole(role)
 
 	if opts.TrueColor {
 		r, g, b := c.R, c.G, c.B
-		return TrueColorCode((r+128)/2, (g+128)/2, (b+128)/2)
+		return trueColorCode((r+128)/2, (g+128)/2, (b+128)/2)
 	}
 	return c.ANSICode
 }

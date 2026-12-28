@@ -41,9 +41,9 @@ func TestRun_WithSummary_AppendsSummaryToOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -85,9 +85,9 @@ func TestRun_WithSummary_NoDiffs_NoAPICall(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
+	rc.summaryAPIURL = server.URL
 
 	Run(cfg, rc)
 
@@ -117,9 +117,9 @@ func TestRun_WithSummary_APIFailure_WarningOnStderr(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 
@@ -162,9 +162,9 @@ func TestRun_WithSummary_PreservesExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	// Exit code 1 should be preserved even with summary
@@ -194,9 +194,9 @@ func TestRun_WithSummary_APIFailure_PreservesExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	// Exit code should still be 1 (differences) even on API failure
@@ -224,9 +224,9 @@ func TestRun_WithoutSummary_NoAPICall(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	Run(cfg, rc)
 
@@ -258,9 +258,9 @@ func TestRun_BriefSummary_ReplacesOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -302,9 +302,9 @@ func TestRun_BriefSummary_FallbackOnAPIFailure(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -346,9 +346,9 @@ func TestRun_BriefSummary_NoDiffs_ShowsStandardOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
+	rc.summaryAPIURL = server.URL
 
 	Run(cfg, rc)
 
@@ -428,9 +428,9 @@ func TestRun_SummaryModelFlag_ParseAndRun(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("key: value1\n")
-	rc.ToContent = []byte("key: value2\n")
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte("key: value1\n")
+	rc.toContent = []byte("key: value2\n")
+	rc.summaryAPIURL = server.URL
 
 	Run(cfg, rc)
 
@@ -464,9 +464,9 @@ func TestRun_WithSummary_AllFormats(t *testing.T) {
 			var stdout, stderr strings.Builder
 			rc.Stdout = &stdout
 			rc.Stderr = &stderr
-			rc.FromContent = []byte(yaml1)
-			rc.ToContent = []byte(yaml2)
-			rc.SummaryAPIURL = server.URL
+			rc.fromContent = []byte(yaml1)
+			rc.toContent = []byte(yaml2)
+			rc.summaryAPIURL = server.URL
 
 			result := Run(cfg, rc)
 			if result.Err != nil {
@@ -504,9 +504,9 @@ func TestRun_WithSummary_ColorEnabled(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	if result.Err != nil {
@@ -559,9 +559,9 @@ func TestRun_WithSummary_WithFilter_OnlyFilteredDiffsSent(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
+	rc.summaryAPIURL = server.URL
 
 	Run(cfg, rc)
 
@@ -599,9 +599,9 @@ func TestRun_WithSummary_BriefNoDiffs_StandardOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -629,8 +629,8 @@ func TestRun_DetailedWithSummaryOutputNotDeferred(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -664,9 +664,9 @@ func TestRun_WithSummary_JSONStdoutRemainsValidJSON(t *testing.T) {
 			var stdout, stderr strings.Builder
 			rc.Stdout = &stdout
 			rc.Stderr = &stderr
-			rc.FromContent = []byte("key: value1\n")
-			rc.ToContent = []byte("key: value2\n")
-			rc.SummaryAPIURL = server.URL
+			rc.fromContent = []byte("key: value1\n")
+			rc.toContent = []byte("key: value2\n")
+			rc.summaryAPIURL = server.URL
 
 			result := Run(cfg, rc)
 			if result.Err != nil {

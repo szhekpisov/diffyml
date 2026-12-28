@@ -1301,7 +1301,7 @@ func TestFilterDiffs_IncludePaths_DocIndexAgnosticAcrossDocs(t *testing.T) {
 		t.Fatalf("expected 3 annotations diffs across docs, got %d", len(result))
 	}
 	for _, d := range result {
-		if d.Path.Last() != "annotations" {
+		if d.Path.last() != "annotations" {
 			t.Errorf("unexpected diff included: %s", d.Path)
 		}
 	}
@@ -1318,7 +1318,7 @@ func TestFilterDiffs_ExcludePaths_DocScopedFilterKeepsOtherDocs(t *testing.T) {
 		t.Fatalf("expected 2 diffs (docs 1 and 2 untouched), got %d", len(result))
 	}
 	for _, d := range result {
-		if idx, _ := d.Path.DocIndex(); idx == 0 {
+		if idx, _ := d.Path.docIndex(); idx == 0 {
 			t.Errorf("doc 0 diff should have been excluded: %s", d.Path)
 		}
 	}
@@ -1337,7 +1337,7 @@ func TestFilterDiffs_ExcludePaths_BareDocIndexExcludesWholeDoc(t *testing.T) {
 	result := FilterDiffs(diffs, opts)
 
 	for _, d := range result {
-		if idx, _ := d.Path.DocIndex(); idx == 2 {
+		if idx, _ := d.Path.docIndex(); idx == 2 {
 			t.Errorf("all doc 2 diffs should be excluded, got %s", d.Path)
 		}
 	}

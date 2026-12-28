@@ -99,7 +99,7 @@ func TestRunDirectory_TrueColorMode(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"test.yaml": {[]byte("key: old"), []byte("key: new")},
 		},
 	}
@@ -135,10 +135,10 @@ func TestRunDirectory_SummaryNotCalledWhenNoDiffs(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"same.yaml": {[]byte("key: same"), []byte("key: same")},
 		},
-		SummaryAPIURL: server.URL,
+		summaryAPIURL: server.URL,
 	}
 
 	_ = runDirectory(cfg, rc, "", "")
@@ -169,9 +169,9 @@ func TestRun_BriefSummary_DefersOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("key: old")
-	rc.ToContent = []byte("key: new")
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte("key: old")
+	rc.toContent = []byte("key: new")
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	output := stdout.String()
@@ -236,7 +236,7 @@ func TestSummarize_ServerError502(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for 502")
 	}
@@ -340,8 +340,8 @@ func TestRun_InvalidOutputFormat_SetupError(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("key: old"),
-		ToContent:   []byte("key: new"),
+		fromContent: []byte("key: old"),
+		toContent:   []byte("key: new"),
 	}
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeError {
@@ -464,7 +464,7 @@ func TestRunDirectory_SetupFormattingError(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"test.yaml": {[]byte("key: old"), []byte("key: new")},
 		},
 	}
@@ -488,7 +488,7 @@ func TestEmitDirectorySummary_StructuredError(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.Output = "github"
 	var stdout, stderr strings.Builder
-	rc := &RunConfig{Stdout: &stdout, Stderr: &stderr, SummaryAPIURL: server.URL}
+	rc := &RunConfig{Stdout: &stdout, Stderr: &stderr, summaryAPIURL: server.URL}
 	formatOpts := &diffyml.FormatOptions{}
 	formatter, _ := diffyml.FormatterByName("github")
 
@@ -516,7 +516,7 @@ func TestSummarize_InvalidResponseBody(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for non-JSON response body")
 	}
@@ -529,7 +529,7 @@ func TestSummarize_InvalidResponseBody(t *testing.T) {
 
 func TestSummarize_InvalidURL(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("test-model")
+	s := newSummarizer("test-model")
 	// URL with control character causes http.NewRequestWithContext to fail
 	s.apiURL = "http://\x00invalid"
 
@@ -537,7 +537,7 @@ func TestSummarize_InvalidURL(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for invalid URL")
 	}
@@ -578,8 +578,8 @@ func TestRun_NeatExplain(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("metadata:\n  uid: aaa\nspec:\n  replicas: 1\n"),
-		ToContent:   []byte("metadata:\n  uid: bbb\nspec:\n  replicas: 2\n"),
+		fromContent: []byte("metadata:\n  uid: aaa\nspec:\n  replicas: 1\n"),
+		toContent:   []byte("metadata:\n  uid: bbb\nspec:\n  replicas: 2\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -602,7 +602,7 @@ func TestRunDirectory_NeatExplain(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"a.yaml": {
 				[]byte("metadata:\n  uid: a1\nspec:\n  replicas: 1\n"),
 				[]byte("metadata:\n  uid: a2\nspec:\n  replicas: 2\n"),

@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 )
 
 // IsDirectory reports whether path is an existing directory.
@@ -51,7 +51,7 @@ func DiscoverFiles(dir string) ([]string, error) {
 		return nil, err
 	}
 	// gomutants:disable-next-line STATEMENT_REMOVE reason="redundant; filepath.WalkDir already visits entries in lexical order, so files is already sorted"
-	sort.Strings(files)
+	slices.Sort(files)
 	return files, nil
 }
 

@@ -27,7 +27,7 @@ func diffTypeForSymbol(symbol string) DiffType {
 // For list entries, renders values with "- " prefix. For map entries, renders as "key: value".
 // The entire block is colored (green for adds, red for removes).
 func (f *DetailedFormatter) renderEntryValue(sb *strings.Builder, val any, symbol string, indent int, path DiffPath, isList bool, opts *FormatOptions) {
-	palette := resolvedPalette(opts).EntryPalette(diffTypeForSymbol(symbol), opts.TrueColor)
+	palette := resolvedPalette(opts).entryPalette(diffTypeForSymbol(symbol), opts.TrueColor)
 
 	// Map entries: render as key: value pairs
 	if !isList {
@@ -38,7 +38,7 @@ func (f *DetailedFormatter) renderEntryValue(sb *strings.Builder, val any, symbo
 			}
 			return
 		}
-		key := path.Last()
+		key := path.last()
 		f.renderKeyValueYAML(sb, key, val, indent, palette, opts)
 		return
 	}
@@ -55,12 +55,12 @@ func (f *DetailedFormatter) renderEntryValue(sb *strings.Builder, val any, symbo
 
 // renderDocumentValue renders a whole YAML document (top-level key-value pairs without list "- " prefix).
 func (f *DetailedFormatter) renderDocumentValue(sb *strings.Builder, val any, symbol string, indent int, opts *FormatOptions) {
-	palette := resolvedPalette(opts).EntryPalette(diffTypeForSymbol(symbol), opts.TrueColor)
+	palette := resolvedPalette(opts).entryPalette(diffTypeForSymbol(symbol), opts.TrueColor)
 
 	pad := strings.Repeat(" ", indent)
 	whiteCode := colorWhite
 	if opts.TrueColor {
-		whiteCode = TrueColorCode(255, 255, 255)
+		whiteCode = trueColorCode(255, 255, 255)
 	}
 	f.writeColoredLine(sb, pad+"---", whiteCode, opts)
 
@@ -80,26 +80,26 @@ func (f *DetailedFormatter) renderDocumentValue(sb *strings.Builder, val any, sy
 		f.renderListItems(sb, v, indent, palette, opts)
 		return
 	}
-	f.writeColoredLine(sb, fmt.Sprintf("%s%v", pad, formatDetailedValue(val)), palette.ScalarColor(val), opts)
+	f.writeColoredLine(sb, fmt.Sprintf("%s%v", pad, formatDetailedValue(val)), palette.scalarColor(val), opts)
 }
 
 // renderKeyValueYAML renders a key: value pair in plain YAML style with color.
 // Uses standard YAML indentation (2 spaces per level), no pipe guides.
-func (f *DetailedFormatter) renderKeyValueYAML(sb *strings.Builder, key string, val any, indent int, palette *YAMLColorPalette, opts *FormatOptions) {
+func (f *DetailedFormatter) renderKeyValueYAML(sb *strings.Builder, key string, val any, indent int, palette *yamlColorPalette, opts *FormatOptions) {
 	f.renderKVCore(sb, key, val, indent, "", indent+2, palette, opts)
 }
 
 // renderFirstKeyValueYAML renders the first key of a list entry with "- " prefix.
 // The key is rendered as "    - key: value" where indent is the base indentation.
 // For nested values, continuation uses indent+4 to align under the key.
-func (f *DetailedFormatter) renderFirstKeyValueYAML(sb *strings.Builder, key string, val any, indent int, palette *YAMLColorPalette, opts *FormatOptions) {
+func (f *DetailedFormatter) renderFirstKeyValueYAML(sb *strings.Builder, key string, val any, indent int, palette *yamlColorPalette, opts *FormatOptions) {
 	f.renderKVCore(sb, key, val, indent, "- ", indent+4, palette, opts)
 }
 
 // renderKVCore is the shared implementation for renderKeyValueYAML and renderFirstKeyValueYAML.
 // prefix is "" for plain keys or "- " for list-item first keys; childIndent is the
 // indentation level used for nested children.
-func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val any, indent int, prefix string, childIndent int, palette *YAMLColorPalette, opts *FormatOptions) {
+func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val any, indent int, prefix string, childIndent int, palette *yamlColorPalette, opts *FormatOptions) {
 	pad := strings.Repeat(" ", indent)
 	keyPrefix := pad + prefix + key
 	wroteHeader := false
@@ -134,14 +134,14 @@ func (f *DetailedFormatter) renderKVCore(sb *strings.Builder, key string, val an
 		}
 		f.renderMultilineValue(sb, keyPrefix+":", str, palette, mlIndent, opts)
 	} else {
-		f.writeKeyValueLine(sb, keyPrefix+":", formatDetailedValue(val), palette.Key, palette.ScalarColor(val), opts)
+		f.writeKeyValueLine(sb, keyPrefix+":", formatDetailedValue(val), palette.Key, palette.scalarColor(val), opts)
 	}
 }
 
 // renderListItems renders items of a []any list with proper type dispatch.
 // Structured items (*OrderedMap, map[string]any) are rendered using YAML-style
 // key-value methods. Scalars use formatDetailedValue().
-func (f *DetailedFormatter) renderListItems(sb *strings.Builder, items []any, indent int, palette *YAMLColorPalette, opts *FormatOptions) {
+func (f *DetailedFormatter) renderListItems(sb *strings.Builder, items []any, indent int, palette *yamlColorPalette, opts *FormatOptions) {
 	for _, item := range items {
 		first := true
 		if _, ok := forEachMapEntry(item, func(key string, child any) {
@@ -153,13 +153,13 @@ func (f *DetailedFormatter) renderListItems(sb *strings.Builder, items []any, in
 			}
 		}); !ok {
 			pad := strings.Repeat(" ", indent)
-			f.writeKeyValueLine(sb, pad+"-", formatDetailedValue(item), palette.Key, palette.ScalarColor(item), opts)
+			f.writeKeyValueLine(sb, pad+"-", formatDetailedValue(item), palette.Key, palette.scalarColor(item), opts)
 		}
 	}
 }
 
 // renderMultilineValue renders a multiline string in YAML block literal style (|).
-func (f *DetailedFormatter) renderMultilineValue(sb *strings.Builder, prefix, value string, palette *YAMLColorPalette, indent int, opts *FormatOptions) {
+func (f *DetailedFormatter) renderMultilineValue(sb *strings.Builder, prefix, value string, palette *yamlColorPalette, indent int, opts *FormatOptions) {
 	f.writeColoredLine(sb, prefix+" |", palette.Key, opts)
 	pad := strings.Repeat(" ", indent+2)
 	for line := range strings.SplitSeq(strings.TrimRight(value, "\n"), "\n") {

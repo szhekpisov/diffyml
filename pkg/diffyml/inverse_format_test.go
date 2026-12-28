@@ -41,7 +41,7 @@ func TestInverseFormat_CompactHeaderUnchangedZeroUnaffected(t *testing.T) {
 
 func TestInverseFormat_CompactColor(t *testing.T) {
 	opts := &FormatOptions{Color: true, Unchanged: true}
-	ctx := resolvedPalette(opts).ColorCode(ColorRoleContext, false)
+	ctx := resolvedPalette(opts).colorCode(colorRoleContext, false)
 	out := (&CompactFormatter{}).Format(
 		[]Difference{unchangedScalarDiff(DiffPath{"image", "repo"}, "nginx")}, opts,
 	)
@@ -252,7 +252,7 @@ func TestInverseFormat_DetailedNeutralPalette(t *testing.T) {
 		opts    *FormatOptions
 		neutral string // a color code unique to the neutral palette
 	}{
-		{"truecolor", &FormatOptions{Color: true, TrueColor: true}, TrueColorCode(220, 220, 220)},
+		{"truecolor", &FormatOptions{Color: true, TrueColor: true}, trueColorCode(220, 220, 220)},
 		{"flat", &FormatOptions{Color: true, TrueColor: false}, colorWhite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

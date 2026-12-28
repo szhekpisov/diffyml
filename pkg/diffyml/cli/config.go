@@ -15,9 +15,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// FileConfig represents the YAML configuration file structure.
+// fileConfig represents the YAML configuration file structure.
 // All scalar fields are pointers to distinguish "not set" (nil) from zero values.
-type FileConfig struct {
+type fileConfig struct {
 	// Output options
 	Output    *string `yaml:"output"`
 	Color     *string `yaml:"color"`
@@ -43,7 +43,7 @@ type FileConfig struct {
 	AdditionalIdentifiers []string `yaml:"additional-identifier"`
 
 	// Neat options (curated K8s/Helm/ArgoCD/Flux noise filter)
-	Neat *NeatFileConfig `yaml:"neat"`
+	Neat *neatFileConfig `yaml:"neat"`
 
 	// Sensitive value masking options
 	MaskSecrets     *bool    `yaml:"mask-secrets"`
@@ -70,11 +70,11 @@ type FileConfig struct {
 	SetExitCode *bool `yaml:"set-exit-code"`
 
 	// Custom color options
-	Colors *ColorOverrides `yaml:"colors"`
+	Colors *colorOverrides `yaml:"colors"`
 }
 
-// ColorOverrides holds custom color specifications for config file.
-type ColorOverrides struct {
+// colorOverrides holds custom color specifications for config file.
+type colorOverrides struct {
 	Added    *string `yaml:"added"`
 	Removed  *string `yaml:"removed"`
 	Modified *string `yaml:"modified"`
@@ -82,11 +82,11 @@ type ColorOverrides struct {
 	DocName  *string `yaml:"doc-name"`
 }
 
-// NeatFileConfig is the YAML representation of --neat options. Unlike the
+// neatFileConfig is the YAML representation of --neat options. Unlike the
 // CLI which uses opt-out flags (--no-neat-helm), the config file expresses
 // each profile as a positive truth-table for readability. The Enabled field
 // corresponds to --neat itself.
-type NeatFileConfig struct {
+type neatFileConfig struct {
 	Enabled   *bool    `yaml:"enabled"`
 	Helm      *bool    `yaml:"helm"`
 	ArgoCD    *bool    `yaml:"argocd"`
@@ -120,13 +120,13 @@ func findConfigFile(configFlag string) (string, error) {
 
 // loadConfigFile reads and parses a YAML config file.
 // Returns nil for empty files. Rejects unknown keys.
-func loadConfigFile(path string) (*FileConfig, error) {
+func loadConfigFile(path string) (*fileConfig, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- path is from --config flag or hardcoded default
 	if err != nil {
 		return nil, fmt.Errorf("reading config file %s: %w", path, err)
 	}
 
-	var cfg FileConfig
+	var cfg fileConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&cfg); err != nil {
@@ -172,7 +172,7 @@ func applyInverted(dst, src *bool, cliSet map[string]bool, names ...string) {
 
 // applyFileConfig applies config file values to CLIConfig,
 // skipping fields explicitly set via CLI flags (tracked in cliSet).
-func (c *CLIConfig) applyFileConfig(fc *FileConfig, cliSet map[string]bool) {
+func (c *CLIConfig) applyFileConfig(fc *fileConfig, cliSet map[string]bool) {
 	if fc == nil {
 		return
 	}
@@ -240,11 +240,11 @@ func (c *CLIConfig) applyFileConfig(fc *FileConfig, cliSet map[string]bool) {
 
 // loadColorPalette builds a custom color palette from config file and environment variables.
 // Environment variables override config file values. Returns nil when no custom colors are set.
-func loadColorPalette(fc *FileConfig) (*diffyml.CustomColorPalette, error) {
+func loadColorPalette(fc *fileConfig) (*diffyml.CustomColorPalette, error) {
 	palette := diffyml.DefaultCustomColorPalette()
 	anyCustom := false
 
-	var colors ColorOverrides
+	var colors colorOverrides
 	if fc != nil && fc.Colors != nil {
 		colors = *fc.Colors
 	}

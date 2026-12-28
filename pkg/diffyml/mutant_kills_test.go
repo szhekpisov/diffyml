@@ -962,8 +962,8 @@ func TestDetailedFormatter_ColorStartPrefixes(t *testing.T) {
 	}}
 	out := f.Format(diffs, opts)
 
-	modPrefix := colorStart(opts, f.color(ColorRoleModified, opts))
-	docPrefix := colorStart(opts, f.color(ColorRoleDocName, opts))
+	modPrefix := colorStart(opts, f.color(colorRoleModified, opts))
+	docPrefix := colorStart(opts, f.color(colorRoleDocName, opts))
 
 	if !strings.Contains(out, modPrefix+"Found ") {
 		t.Errorf("header missing modified color prefix; got %q", out)

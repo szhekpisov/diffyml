@@ -6,17 +6,9 @@
 # Color / terminal helpers (used by CLI layer, not typical library consumers)
 ColorConfig
 ColorMode
-ColorRole
-CustomColor
-CustomColorPalette
-DefaultCustomColorPalette
 DetectTrueColorSupport
-IsTerminal
 NewColorConfig
-ParseColor
 ParseColorMode
-ResolveColorMode
-TrueColorCode
 
 # Chroot error type (returned by Compare, documented via error interface)
 ChrootError
@@ -33,7 +25,6 @@ DiffPath
 DiffType
 FormatOptions
 StructuredFormatter
-YAMLColorPalette
 
 # Parser internals (most users call Compare directly)
 ParseError

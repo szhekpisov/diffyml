@@ -252,12 +252,12 @@ func TestDiffPath_GoPatchString(t *testing.T) {
 func TestColorMode_Always(t *testing.T) {
 	mode := ColorModeAlways
 	// ColorModeAlways should always enable color
-	enabled := ResolveColorMode(mode, false)
+	enabled := resolveColorMode(mode, false)
 	if !enabled {
 		t.Error("ColorModeAlways should enable color even when not a terminal")
 	}
 
-	enabled = ResolveColorMode(mode, true)
+	enabled = resolveColorMode(mode, true)
 	if !enabled {
 		t.Error("ColorModeAlways should enable color when terminal")
 	}
@@ -266,12 +266,12 @@ func TestColorMode_Always(t *testing.T) {
 func TestColorMode_Never(t *testing.T) {
 	mode := ColorModeNever
 	// ColorModeNever should never enable color
-	enabled := ResolveColorMode(mode, true)
+	enabled := resolveColorMode(mode, true)
 	if enabled {
 		t.Error("ColorModeNever should disable color even when terminal")
 	}
 
-	enabled = ResolveColorMode(mode, false)
+	enabled = resolveColorMode(mode, false)
 	if enabled {
 		t.Error("ColorModeNever should disable color when not a terminal")
 	}
@@ -281,13 +281,13 @@ func TestColorMode_Auto(t *testing.T) {
 	mode := ColorModeAuto
 
 	// Auto should enable color when terminal
-	enabled := ResolveColorMode(mode, true)
+	enabled := resolveColorMode(mode, true)
 	if !enabled {
 		t.Error("ColorModeAuto should enable color when terminal")
 	}
 
 	// Auto should disable color when not a terminal
-	enabled = ResolveColorMode(mode, false)
+	enabled = resolveColorMode(mode, false)
 	if enabled {
 		t.Error("ColorModeAuto should disable color when not terminal")
 	}
@@ -347,36 +347,36 @@ func TestColorConfig_New(t *testing.T) {
 
 func TestColorConfig_EnableColorForTerminal(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAuto, false)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if !cfg.ShouldUseColor() {
+	if !cfg.shouldUseColor() {
 		t.Error("ColorConfig with Auto mode and terminal should enable color")
 	}
 }
 
 func TestColorConfig_DisableColorForNonTerminal(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAuto, false)
-	cfg.SetIsTerminal(false)
+	cfg.isTerminal = false
 
-	if cfg.ShouldUseColor() {
+	if cfg.shouldUseColor() {
 		t.Error("ColorConfig with Auto mode and non-terminal should disable color")
 	}
 }
 
 func TestColorConfig_TrueColor(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, true)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if !cfg.ShouldUseTrueColor() {
+	if !cfg.shouldUseTrueColor() {
 		t.Error("ColorConfig with truecolor enabled should use true color")
 	}
 }
 
 func TestColorConfig_TrueColorDisabled(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, false)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if cfg.ShouldUseTrueColor() {
+	if cfg.shouldUseTrueColor() {
 		t.Error("ColorConfig without truecolor flag should not use true color")
 	}
 }
@@ -1774,7 +1774,7 @@ func TestCompactFormatter_TrueColor_InlineDiffDimmed(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// Should have dimmed colors for unchanged parts
-	dimRed := TrueColorCode((DetailedRedR+128)/2, (DetailedRedG+128)/2, (DetailedRedB+128)/2)
+	dimRed := trueColorCode((detailedRedR+128)/2, (detailedRedG+128)/2, (detailedRedB+128)/2)
 	if !strings.Contains(output, dimRed) {
 		t.Errorf("expected dimmed red color, got: %q", output)
 	}

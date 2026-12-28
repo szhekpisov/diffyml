@@ -120,7 +120,7 @@ func TestSystemPrompt_NotEmpty(t *testing.T) {
 
 func TestNewSummarizer_DefaultModel(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("")
+	s := newSummarizer("")
 	if s.model != defaultModel {
 		t.Errorf("NewSummarizer(\"\").model = %q, want %q", s.model, defaultModel)
 	}
@@ -128,7 +128,7 @@ func TestNewSummarizer_DefaultModel(t *testing.T) {
 
 func TestNewSummarizer_CustomModel(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("claude-sonnet-4-20250514")
+	s := newSummarizer("claude-sonnet-4-20250514")
 	if s.model != "claude-sonnet-4-20250514" {
 		t.Errorf("NewSummarizer custom model = %q, want %q", s.model, "claude-sonnet-4-20250514")
 	}
@@ -150,7 +150,7 @@ func TestSummarize_Success(t *testing.T) {
 		},
 	}
 
-	summary, err := s.Summarize(context.Background(), groups)
+	summary, err := s.summarize(context.Background(), groups)
 	if err != nil {
 		t.Fatalf("Summarize() error = %v", err)
 	}
@@ -180,7 +180,7 @@ func TestSummarize_NetworkError(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for network failure")
 	}
@@ -197,7 +197,7 @@ func TestSummarize_Auth401(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 401")
 	}
@@ -217,7 +217,7 @@ func TestSummarize_RateLimit429(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 429")
 	}
@@ -237,7 +237,7 @@ func TestSummarize_ServerError500(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 500")
 	}
@@ -257,7 +257,7 @@ func TestSummarize_MalformedResponse(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for malformed response")
 	}
@@ -277,7 +277,7 @@ func TestSummarize_EmptyTextBlock(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for empty text")
 	}
@@ -297,7 +297,7 @@ func TestSummarize_Timeout(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(ctx, groups)
+	_, err := s.summarize(ctx, groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for cancelled context")
 	}
@@ -314,7 +314,7 @@ func TestSummarize_APIErrorInBody(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 400")
 	}
@@ -334,7 +334,7 @@ func TestSummarize_NoTextContentBlock(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error when no text block found")
 	}
@@ -372,7 +372,7 @@ func TestSummarize_ServerError500_IncludesMessage(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 500")
 	}
@@ -662,7 +662,7 @@ func TestSummarize_APIKeyNotInError(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err != nil && strings.Contains(err.Error(), "secret-api-key-12345") {
 		t.Error("API key should never appear in error messages")
 	}

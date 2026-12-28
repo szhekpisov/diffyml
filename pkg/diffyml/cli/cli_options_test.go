@@ -14,7 +14,7 @@ func TestCLIConfig_ToCompareOptions(t *testing.T) {
 	cfg.Swap = true
 	cfg.Chroot = "data"
 
-	opts := cfg.ToCompareOptions()
+	opts := cfg.toCompareOptions()
 
 	if !opts.IgnoreOrderChanges {
 		t.Error("expected IgnoreOrderChanges=true in Options")
@@ -41,7 +41,7 @@ func TestCLIConfig_ToFilterOptions(t *testing.T) {
 	cfg.ExcludeRegexp = []string{`password`}
 	cfg.AdditionalIdentifiers = []string{"key"}
 
-	opts := cfg.ToFilterOptions()
+	opts := cfg.toFilterOptions()
 
 	if len(opts.IncludePaths) != 1 || opts.IncludePaths[0] != "config" {
 		t.Errorf("expected IncludePaths=['config'], got %v", opts.IncludePaths)
@@ -64,7 +64,7 @@ func TestCLIConfig_ToMaskOptions_AdditionalIdentifiers(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.AdditionalIdentifiers = []string{"key"}
 
-	opts := cfg.ToMaskOptions()
+	opts := cfg.toMaskOptions()
 	if len(opts.AdditionalIdentifiers) != 1 || opts.AdditionalIdentifiers[0] != "key" {
 		t.Errorf("expected AdditionalIdentifiers=['key'], got %v", opts.AdditionalIdentifiers)
 	}
@@ -76,7 +76,7 @@ func TestCLIConfig_ToFormatOptions(t *testing.T) {
 	cfg.UseGoPatchStyle = true
 	cfg.MultiLineContextLines = 10
 
-	opts := cfg.ToFormatOptions()
+	opts := cfg.toFormatOptions()
 
 	if !opts.OmitHeader {
 		t.Error("expected OmitHeader=true")
@@ -93,7 +93,7 @@ func TestCLIConfig_ToFormatOptions_NoCertInspection(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.NoCertInspection = true
 
-	opts := cfg.ToFormatOptions()
+	opts := cfg.toFormatOptions()
 
 	if !opts.NoCertInspection {
 		t.Error("expected NoCertInspection=true in FormatOptions when set in CLI config")
@@ -103,7 +103,7 @@ func TestCLIConfig_ToFormatOptions_NoCertInspection(t *testing.T) {
 func TestCLIConfig_ToFormatOptions_NoCertInspection_Default(t *testing.T) {
 	cfg := NewCLIConfig()
 
-	opts := cfg.ToFormatOptions()
+	opts := cfg.toFormatOptions()
 
 	if opts.NoCertInspection {
 		t.Error("expected NoCertInspection=false by default in FormatOptions")
@@ -114,7 +114,7 @@ func TestCLIConfig_ToCompareOptions_IgnoreApiVersion(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.IgnoreApiVersion = true
 
-	opts := cfg.ToCompareOptions()
+	opts := cfg.toCompareOptions()
 	if !opts.IgnoreApiVersion {
 		t.Error("expected Options.IgnoreApiVersion=true when CLIConfig.IgnoreApiVersion=true")
 	}
@@ -123,7 +123,7 @@ func TestCLIConfig_ToCompareOptions_IgnoreApiVersion(t *testing.T) {
 func TestCLIConfig_ToCompareOptions_IgnoreApiVersion_Default(t *testing.T) {
 	cfg := NewCLIConfig()
 
-	opts := cfg.ToCompareOptions()
+	opts := cfg.toCompareOptions()
 	if opts.IgnoreApiVersion {
 		t.Error("expected Options.IgnoreApiVersion=false by default")
 	}
@@ -132,7 +132,7 @@ func TestCLIConfig_ToCompareOptions_IgnoreApiVersion_Default(t *testing.T) {
 func TestCLIConfig_ToNeatOptions_DefaultsAllOnExceptK8sAlwaysOn(t *testing.T) {
 	cfg := NewCLIConfig()
 	// All NoNeat* fields default to false; ToNeatOptions inverts them.
-	opts := cfg.ToNeatOptions()
+	opts := cfg.toNeatOptions()
 	if !opts.K8s || !opts.Status || !opts.Helm || !opts.ArgoCD || !opts.Flux {
 		t.Errorf("expected every profile gate true by default, got %+v", opts)
 	}
@@ -154,7 +154,7 @@ func TestCLIConfig_ToNeatOptions_PolarityInversion(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := NewCLIConfig()
 			tt.setNoFlag(cfg)
-			opts := cfg.ToNeatOptions()
+			opts := cfg.toNeatOptions()
 			if tt.wantField(opts) {
 				t.Errorf("expected %s=false after NoNeat* set, got true", tt.fieldLabel)
 			}
@@ -171,7 +171,7 @@ func TestCLIConfig_ToFilterOptions_NeatOff_DoesNotAddPatterns(t *testing.T) {
 	cfg.ExcludeRegexp = []string{`user-pattern`}
 	// cfg.Neat is false
 
-	opts := cfg.ToFilterOptions()
+	opts := cfg.toFilterOptions()
 	if len(opts.ExcludeRegexp) != 1 || opts.ExcludeRegexp[0] != `user-pattern` {
 		t.Errorf("expected only user-pattern when --neat off, got %v", opts.ExcludeRegexp)
 	}
@@ -182,7 +182,7 @@ func TestCLIConfig_ToFilterOptions_NeatOn_PrependsBundle(t *testing.T) {
 	cfg.Neat = true
 	cfg.ExcludeRegexp = []string{`user-pattern`}
 
-	opts := cfg.ToFilterOptions()
+	opts := cfg.toFilterOptions()
 	neatBundle := diffyml.BuildNeatExcludeRegexp(diffyml.DefaultNeatOptions())
 	wantLen := len(neatBundle) + 1
 	if len(opts.ExcludeRegexp) != wantLen {
@@ -203,7 +203,7 @@ func TestCLIConfig_ToFilterOptions_NeatOn_StripPathBetweenBundleAndUser(t *testi
 	cfg.NeatStripPath = []string{`extra-strip`}
 	cfg.ExcludeRegexp = []string{`user-pattern`}
 
-	opts := cfg.ToFilterOptions()
+	opts := cfg.toFilterOptions()
 	neatBundle := diffyml.BuildNeatExcludeRegexp(diffyml.DefaultNeatOptions())
 
 	// Layout: neat... ++ NeatStripPath ++ user ExcludeRegexp
@@ -220,7 +220,7 @@ func TestCLIConfig_ToFilterOptions_NeatOn_RespectsOptOuts(t *testing.T) {
 	cfg.Neat = true
 	cfg.NoNeatHelm = true
 
-	opts := cfg.ToFilterOptions()
+	opts := cfg.toFilterOptions()
 	withoutHelm := diffyml.BuildNeatExcludeRegexp(diffyml.NeatOptions{
 		K8s: true, Status: true, ArgoCD: true, Flux: true,
 	})

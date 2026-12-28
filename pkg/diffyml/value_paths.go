@@ -12,7 +12,7 @@ import (
 func mappingValuePathAliases(bases []DiffPath, key string) []DiffPath {
 	paths := make([]DiffPath, len(bases))
 	for i, base := range bases {
-		paths[i] = base.Append(key)
+		paths[i] = base.append(key)
 	}
 	return paths
 }
@@ -33,7 +33,7 @@ func sequenceValuePathAliases(bases []DiffPath, item any, index int, additionalI
 	var paths []DiffPath
 	for _, base := range bases {
 		for _, segment := range segments {
-			paths = append(paths, base.Append(segment))
+			paths = append(paths, base.append(segment))
 		}
 	}
 	return paths

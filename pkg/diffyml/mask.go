@@ -188,5 +188,5 @@ func firstFieldAfterDocIndex(p DiffPath) (string, bool) {
 // single entry at the empty path. Both must be recognized so --mask-secrets
 // redacts a whole-document Secret's data/stringData subtrees in either case.
 func isWholeDocumentPath(p DiffPath) bool {
-	return len(p) == 0 || p.IsBareDocIndex()
+	return len(p) == 0 || p.isBareDocIndex()
 }

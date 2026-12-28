@@ -2,7 +2,6 @@ package diffyml
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -58,14 +57,14 @@ func TestClamp_InRange(t *testing.T) {
 // --- ColorRoleContext: true color and basic ANSI paths ---
 
 func TestContextColorCode_TrueColor(t *testing.T) {
-	code := DefaultCustomColorPalette().ColorCode(ColorRoleContext, true)
+	code := DefaultCustomColorPalette().colorCode(colorRoleContext, true)
 	if !strings.HasPrefix(code, "\033[38;2;") {
 		t.Errorf("expected true color ANSI prefix, got %q", code)
 	}
 }
 
 func TestContextColorCode_Basic(t *testing.T) {
-	code := DefaultCustomColorPalette().ColorCode(ColorRoleContext, false)
+	code := DefaultCustomColorPalette().colorCode(colorRoleContext, false)
 	if code != "\033[90m" {
 		t.Errorf("expected gray ANSI code \\033[90m, got %q", code)
 	}
@@ -156,7 +155,7 @@ func TestCompareSequenceNodesByIdentifier_NoIDFallback(t *testing.T) {
 
 func TestTrueColorCode_Clamped(t *testing.T) {
 	// Values out of range should be clamped
-	code := TrueColorCode(-1, 256, 128)
+	code := trueColorCode(-1, 256, 128)
 	expected := fmt.Sprintf("\033[38;2;%d;%d;%dm", 0, 255, 128)
 	if code != expected {
 		t.Errorf("expected clamped color code %q, got %q", expected, code)
@@ -298,7 +297,7 @@ func TestIsTerminal_ReturnValue(t *testing.T) {
 	// The actual mutant-killing tests for lines 77/81 are in color_test.go
 	// (TestIsTerminal_WithCharDevice, TestIsTerminal_StatError) which use
 	// the injectable stdoutStatFn to mock a real terminal environment.
-	got := IsTerminal(os.Stdout.Fd())
+	got := isTerminal()
 	if got {
 		t.Skip("running in a real terminal; cannot test pipe behavior")
 	}

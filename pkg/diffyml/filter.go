@@ -8,6 +8,7 @@ package diffyml
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -290,10 +291,8 @@ func firstMatchingRegexWithNested(diffPath string, nestedPaths []string, pattern
 		if re.MatchString(diffPath) {
 			return i, true
 		}
-		for _, np := range nestedPaths {
-			if re.MatchString(np) {
-				return i, true
-			}
+		if slices.ContainsFunc(nestedPaths, re.MatchString) {
+			return i, true
 		}
 	}
 	return 0, false

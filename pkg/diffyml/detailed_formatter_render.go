@@ -162,7 +162,7 @@ func (f *DetailedFormatter) renderListItems(sb *strings.Builder, items []any, in
 func (f *DetailedFormatter) renderMultilineValue(sb *strings.Builder, prefix, value string, palette *YAMLColorPalette, indent int, opts *FormatOptions) {
 	f.writeColoredLine(sb, prefix+" |", palette.Key, opts)
 	pad := strings.Repeat(" ", indent+2)
-	for _, line := range strings.Split(strings.TrimRight(value, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(value, "\n"), "\n") {
 		f.writeColoredLine(sb, pad+line, palette.MultilineText, opts)
 	}
 }

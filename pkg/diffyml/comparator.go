@@ -137,12 +137,7 @@ func (c *docComparator) walkPositionalDocs(from, to []*yaml.Node, walk func(Diff
 }
 
 func hasKubernetesDocNode(docs []*yaml.Node) bool {
-	for _, doc := range docs {
-		if isKubernetesResourceNode(doc) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(docs, isKubernetesResourceNode)
 }
 
 // resolveNode unwraps DocumentNode wrappers and dereferences AliasNodes. Stage-2
@@ -559,12 +554,7 @@ func nodeHasAlias(n *yaml.Node) bool {
 	if n.Kind == yaml.AliasNode {
 		return true
 	}
-	for _, c := range n.Content {
-		if nodeHasAlias(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(n.Content, nodeHasAlias)
 }
 
 // iotaIndices returns [0, 1, ..., n-1] for unordered sequence matching.

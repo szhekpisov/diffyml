@@ -1,6 +1,7 @@
 package diffyml
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -32,7 +33,7 @@ func (p DiffPath) String() string {
 
 // Append returns a new DiffPath with the given key appended.
 func (p DiffPath) Append(key string) DiffPath {
-	return append(p[:len(p):len(p)], key)
+	return append(slices.Clip(p), key)
 }
 
 // Last returns the last segment, or "" if the path is empty.

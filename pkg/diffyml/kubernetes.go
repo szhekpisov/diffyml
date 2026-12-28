@@ -98,25 +98,6 @@ func K8sResourceIdentifier(doc any, ignoreApiVersion bool) string {
 	return f.identifier(ignoreApiVersion)
 }
 
-// K8sResourceDisplayName returns a slash-separated display name for a Kubernetes resource.
-// Format: "apiVersion/kind/name" or "apiVersion/kind/namespace/name".
-// Returns empty string if the document is not a valid K8s resource.
-func K8sResourceDisplayName(doc any) string {
-	f, ok := k8sExtractFields(doc)
-	if !ok {
-		return ""
-	}
-	return f.displayName()
-}
-
-// K8sResourceKind returns the "kind" field of a Kubernetes resource document.
-// Returns empty string if the document is not a valid K8s resource (the
-// zero-value k8sResourceFields has an empty kind, so no explicit guard).
-func K8sResourceKind(doc any) string {
-	f, _ := k8sExtractFields(doc)
-	return f.kind
-}
-
 // identifier renders k8sResourceFields in the same format as K8sResourceIdentifier.
 func (f k8sResourceFields) identifier(ignoreApiVersion bool) string {
 	if ignoreApiVersion {
@@ -131,7 +112,8 @@ func (f k8sResourceFields) identifier(ignoreApiVersion bool) string {
 	return fmt.Sprintf("%s:%s:%s", f.apiVersion, f.kind, f.name)
 }
 
-// displayName renders k8sResourceFields in the same format as K8sResourceDisplayName.
+// displayName renders k8sResourceFields as "apiVersion/kind/name" or
+// "apiVersion/kind/namespace/name".
 func (f k8sResourceFields) displayName() string {
 	if f.namespace != "" {
 		return fmt.Sprintf("%s/%s/%s/%s", f.apiVersion, f.kind, f.namespace, f.name)
@@ -212,30 +194,6 @@ func identifierFromMap(val any, additionalIdentifiers []string) any {
 		return id
 	}
 	return nil
-}
-
-// IdentifierWithAdditional gets an identifier value from a map,
-// checking default fields (name, id) and any additional specified fields.
-func IdentifierWithAdditional(m map[string]any, additionalIdentifiers []string) any {
-	return identifierFromMap(m, additionalIdentifiers)
-}
-
-// CanMatchByIdentifierWithAdditional checks if list items can be matched by identifier,
-// including additional identifier fields.
-func CanMatchByIdentifierWithAdditional(list []any, additionalIdentifiers []string) bool {
-	hasIdentifier := false
-	for _, item := range list {
-		switch item.(type) {
-		case *OrderedMap, map[string]any:
-		default:
-			// Not a map, can't match by identifier
-			return false
-		}
-		if isComparableIdentifier(identifierFromMap(item, additionalIdentifiers)) {
-			hasIdentifier = true
-		}
-	}
-	return hasIdentifier
 }
 
 // isComparableIdentifier returns true when a value can be safely used as a Go map key.

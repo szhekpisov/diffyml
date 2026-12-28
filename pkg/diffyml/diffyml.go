@@ -345,11 +345,11 @@ func hasIdentifierField(val any) bool {
 // isListEntryDiff checks if a difference represents a list entry.
 func isListEntryDiff(diff Difference) bool {
 	// Check if last segment is numeric (list index)
-	if diff.Path.HasNumericLast() {
+	if diff.Path.hasNumericLast() {
 		return true
 	}
 	// Check for bracket notation [0], [1], etc. (bare doc index)
-	if diff.Path.IsBareDocIndex() {
+	if diff.Path.isBareDocIndex() {
 		return true
 	}
 	// Inverse mode emits raw collapsed values, so the hasIdentifierField shape
@@ -381,7 +381,7 @@ func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
 	keys := make([]diffSortKey, len(diffs))
 	for i, d := range diffs {
 		pathStr := d.Path.String()
-		root := d.Path.Root()
+		root := d.Path.root()
 		rootOrder, hasRoot := pathOrder[root]
 		exactOrder, hasExact := pathOrder[pathStr]
 
@@ -390,14 +390,14 @@ func sortDiffsWithOrder(diffs []Difference, pathOrder map[string]int) {
 			pathStr:    pathStr,
 			rootOrder:  rootOrder,
 			exactOrder: exactOrder,
-			depth:      d.Path.Depth(),
+			depth:      d.Path.depth(),
 			idx:        i,
 			hasRoot:    hasRoot,
 			hasExact:   hasExact,
 		}
 		// gomutants:disable-next-line EXPRESSION_REMOVE reason="optimization; compareDiffSortKeys returns on hasExact before reading parentOrder"
 		if !hasExact {
-			for p := d.Path.Parent(); !p.IsEmpty(); p = p.Parent() {
+			for p := d.Path.parent(); !p.isEmpty(); p = p.parent() {
 				if order, ok := pathOrder[p.String()]; ok {
 					k.parentOrder = order
 					k.hasParent = true

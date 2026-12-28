@@ -10,7 +10,9 @@ linters:
     - govet
     - ineffassign
     - misspell
+    - modernize
     - staticcheck
+    - unused
   settings:
     depguard:
       rules:

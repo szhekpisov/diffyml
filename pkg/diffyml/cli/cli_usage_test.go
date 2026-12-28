@@ -35,7 +35,7 @@ func TestCLIConfig_UsageAlignment(t *testing.T) {
 
 	const descColumn = 38
 
-	for _, line := range strings.Split(usage, "\n") {
+	for line := range strings.SplitSeq(usage, "\n") {
 		// Skip non-flag lines (header, section breaks, empty lines)
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || !strings.HasPrefix(trimmed, "-") {

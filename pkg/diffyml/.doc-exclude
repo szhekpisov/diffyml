@@ -6,25 +6,9 @@
 # Color / terminal helpers (used by CLI layer, not typical library consumers)
 ColorConfig
 ColorMode
-ColorReset
-ColorRole
-ContextColorCode
-CustomColor
-CustomColorPalette
-DefaultCustomColorPalette
 DetectTrueColorSupport
-DetailedColorCode
-DocNameColorCode
-IsTerminal
 NewColorConfig
-ParseColor
 ParseColorMode
-ResolveColorMode
-TrueColorCode
-
-# Certificate inspection internals
-FormatCertificate
-IsPEMCertificate
 
 # Chroot error type (returned by Compare, documented via error interface)
 ChrootError
@@ -41,16 +25,8 @@ DiffPath
 DiffType
 FormatOptions
 StructuredFormatter
-YAMLColorPalette
-
-# Kubernetes matching internals
-CanMatchByIdentifierWithAdditional
-IdentifierWithAdditional
-K8sResourceDisplayName
 
 # Parser internals (most users call Compare directly)
-DocumentParser
-NewDocumentParser
 ParseError
 
 # Constructors documented under their parent type

@@ -1,8 +1,6 @@
 package diffyml
 
 import (
-	"errors"
-	"io"
 	"testing"
 )
 
@@ -115,25 +113,5 @@ func FuzzParseWithOrder(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		ParseWithOrder(data) //nolint:errcheck
-	})
-}
-
-// FuzzDocumentParser exercises the streaming document parser state machine.
-func FuzzDocumentParser(f *testing.F) {
-	for _, b := range yamlCorpus() {
-		f.Add(b)
-	}
-	// Seed with many document separators
-	f.Add([]byte("---\n---\n---\n---\n---\n"))
-
-	f.Fuzz(func(t *testing.T, data []byte) {
-		p := NewDocumentParser(data)
-		// Cap iterations to prevent DoS on inputs with many "---" separators.
-		for i := 0; i < 10_000; i++ {
-			_, err := p.Next()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-		}
 	})
 }

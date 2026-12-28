@@ -17,7 +17,7 @@ func TestCLIConfig_Validate_ValidOutput(t *testing.T) {
 		cfg.FromFile = "from.yaml"
 		cfg.ToFile = "to.yaml"
 
-		err := cfg.Validate()
+		err := cfg.validate()
 		if err != nil {
 			t.Errorf("expected no error for output format %q, got: %v", format, err)
 		}
@@ -30,7 +30,7 @@ func TestCLIConfig_Validate_InvalidOutput(t *testing.T) {
 	cfg.FromFile = "from.yaml"
 	cfg.ToFile = "to.yaml"
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for invalid output format")
 	}
@@ -46,7 +46,7 @@ func TestCLIConfig_Validate_InvalidColor(t *testing.T) {
 	cfg.FromFile = "from.yaml"
 	cfg.ToFile = "to.yaml"
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for invalid color mode")
 	}
@@ -61,7 +61,7 @@ func TestCLIConfig_Validate_InvalidTrueColor(t *testing.T) {
 	cfg.FromFile = "from.yaml"
 	cfg.ToFile = "to.yaml"
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for invalid truecolor mode")
 	}
@@ -74,7 +74,7 @@ func TestCLIConfig_Validate_ValidRegexPatterns(t *testing.T) {
 	cfg.FilterRegexp = []string{`^test\.`, `config\.\d+`}
 	cfg.ExcludeRegexp = []string{`password`}
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err != nil {
 		t.Errorf("expected no error for valid regex patterns, got: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestCLIConfig_Validate_InvalidFilterRegexp(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.FilterRegexp = []string{`[invalid`} // Invalid regex
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for invalid filter regex")
 	}
@@ -101,7 +101,7 @@ func TestCLIConfig_Validate_InvalidExcludeRegexp(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.ExcludeRegexp = []string{`(unclosed`} // Invalid regex
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for invalid exclude regex")
 	}
@@ -116,7 +116,7 @@ func TestCLIConfig_Validate_InvalidMaskPathRegexp(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.MaskPathRegexp = []string{`[invalid`}
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Fatal("expected error for invalid mask path regex")
 	}
@@ -132,7 +132,7 @@ func TestCLIConfig_Validate_NeatStripPath_RequiresNeat(t *testing.T) {
 	cfg.NeatStripPath = []string{`^foo$`}
 	// cfg.Neat is false
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Fatal("expected error when --neat-strip-path is set without --neat")
 	}
@@ -148,7 +148,7 @@ func TestCLIConfig_Validate_NeatStripPath_AllowedWithNeat(t *testing.T) {
 	cfg.Neat = true
 	cfg.NeatStripPath = []string{`^foo$`}
 
-	if err := cfg.Validate(); err != nil {
+	if err := cfg.validate(); err != nil {
 		t.Errorf("expected no error when --neat is set, got: %v", err)
 	}
 }
@@ -160,7 +160,7 @@ func TestCLIConfig_Validate_InvalidNeatStripPath(t *testing.T) {
 	cfg.Neat = true
 	cfg.NeatStripPath = []string{`(unclosed`}
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Fatal("expected error for invalid --neat-strip-path regex")
 	}
@@ -174,7 +174,7 @@ func TestCLIConfig_Validate_MissingFromFile(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	// FromFile is empty
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for missing from file")
 	}
@@ -185,7 +185,7 @@ func TestCLIConfig_Validate_MissingToFile(t *testing.T) {
 	cfg.FromFile = "from.yaml"
 	// ToFile is empty
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error for missing to file")
 	}
@@ -215,7 +215,7 @@ func TestValidateFileExists_Directory(t *testing.T) {
 func TestValidateOutputFormat_Valid(t *testing.T) {
 	validFormats := []string{"compact", "brief", "github", "gitlab", "gitea", "json", "detailed", "COMPACT", "Compact", "BRIEF", "Brief", "JSON", "Json", "DETAILED", "Detailed"}
 	for _, format := range validFormats {
-		err := ValidateOutputFormat(format)
+		err := validateOutputFormat(format)
 		if err != nil {
 			t.Errorf("expected no error for format %q, got: %v", format, err)
 		}
@@ -223,7 +223,7 @@ func TestValidateOutputFormat_Valid(t *testing.T) {
 }
 
 func TestValidateOutputFormat_Invalid(t *testing.T) {
-	err := ValidateOutputFormat("unknown")
+	err := validateOutputFormat("unknown")
 	if err == nil {
 		t.Error("expected error for invalid format")
 	}
@@ -235,7 +235,7 @@ func TestValidateOutputFormat_Invalid(t *testing.T) {
 
 func TestValidateRegexPatterns_Valid(t *testing.T) {
 	patterns := []string{`^test`, `\d+`, `foo\.bar`}
-	err := ValidateRegexPatterns(patterns, "test-flag")
+	err := validateRegexPatterns(patterns, "test-flag")
 	if err != nil {
 		t.Errorf("expected no error for valid patterns, got: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestValidateRegexPatterns_Valid(t *testing.T) {
 
 func TestValidateRegexPatterns_Invalid(t *testing.T) {
 	patterns := []string{`valid`, `[invalid`}
-	err := ValidateRegexPatterns(patterns, "test-flag")
+	err := validateRegexPatterns(patterns, "test-flag")
 	if err == nil {
 		t.Error("expected error for invalid pattern")
 	}
@@ -256,11 +256,11 @@ func TestValidateRegexPatterns_Invalid(t *testing.T) {
 }
 
 func TestValidateRegexPatterns_Empty(t *testing.T) {
-	err := ValidateRegexPatterns(nil, "test-flag")
+	err := validateRegexPatterns(nil, "test-flag")
 	if err != nil {
 		t.Errorf("expected no error for empty patterns, got: %v", err)
 	}
-	err = ValidateRegexPatterns([]string{}, "test-flag")
+	err = validateRegexPatterns([]string{}, "test-flag")
 	if err != nil {
 		t.Errorf("expected no error for empty slice, got: %v", err)
 	}
@@ -272,7 +272,7 @@ func TestCLI_OutputFormat_CompactIsValid(t *testing.T) {
 	cfg.FromFile = "from.yaml"
 	cfg.ToFile = "to.yaml"
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err != nil {
 		t.Errorf("expected 'compact' to be a valid output format, got error: %v", err)
 	}
@@ -280,20 +280,20 @@ func TestCLI_OutputFormat_CompactIsValid(t *testing.T) {
 
 func TestValidateOutputFormat_CompactValid(t *testing.T) {
 	// Test that "compact" is recognized as a valid format
-	err := ValidateOutputFormat("compact")
+	err := validateOutputFormat("compact")
 	if err != nil {
 		t.Errorf("expected 'compact' to be valid, got error: %v", err)
 	}
 
 	// Case insensitive
-	err = ValidateOutputFormat("COMPACT")
+	err = validateOutputFormat("COMPACT")
 	if err != nil {
 		t.Errorf("expected 'COMPACT' to be valid (case-insensitive), got error: %v", err)
 	}
 }
 
 func TestValidateOutputFormat_InvalidListsCompact(t *testing.T) {
-	err := ValidateOutputFormat("unknown")
+	err := validateOutputFormat("unknown")
 	if err == nil {
 		t.Error("expected error for invalid format")
 	}
@@ -311,7 +311,7 @@ func TestCLIConfig_Validate_SummaryWithoutAPIKey(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.Summary = true
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err == nil {
 		t.Error("expected error when --summary is set but ANTHROPIC_API_KEY is missing")
 	}
@@ -328,7 +328,7 @@ func TestCLIConfig_Validate_SummaryWithAPIKey(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.Summary = true
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err != nil {
 		t.Errorf("expected no error when --summary with API key set, got: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestCLIConfig_Validate_NoSummaryNoAPIKey(t *testing.T) {
 	cfg.ToFile = "to.yaml"
 	cfg.Summary = false
 
-	err := cfg.Validate()
+	err := cfg.validate()
 	if err != nil {
 		t.Errorf("expected no error when --summary is not set, got: %v", err)
 	}

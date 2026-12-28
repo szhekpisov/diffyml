@@ -8,6 +8,7 @@ package diffyml
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -250,7 +251,7 @@ func FilterDiffsWithRegexpReport(diffs []Difference, opts *FilterOptions, report
 		// multi-document diffs whose paths are prefixed with [N]. Add the stripped
 		// path and its nested keys as additional match candidates. The raw pathStr
 		// is retained so document-scoped filters ([0].metadata) still work.
-		if _, rest, ok := diff.Path.DocIndexPrefix(); ok {
+		if _, rest, ok := diff.Path.docIndexPrefix(); ok {
 			nested = append(nested, rest.String())
 			nested = append(nested, nestedKeyPathsFrom(rest, diff, opts.AdditionalIdentifiers)...)
 		}
@@ -290,10 +291,8 @@ func firstMatchingRegexWithNested(diffPath string, nestedPaths []string, pattern
 		if re.MatchString(diffPath) {
 			return i, true
 		}
-		for _, np := range nestedPaths {
-			if re.MatchString(np) {
-				return i, true
-			}
+		if slices.ContainsFunc(nestedPaths, re.MatchString) {
+			return i, true
 		}
 	}
 	return 0, false

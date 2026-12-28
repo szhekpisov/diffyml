@@ -99,13 +99,13 @@ changelog:
 	git cliff --output CHANGELOG.md
 
 fuzz:
-	@for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder FuzzDocumentParser; do \
+	@for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder; do \
 		echo "=== Fuzzing $$target for 30s ==="; \
 		go test -fuzz="^$${target}$$" -fuzztime=30s -run='^$$' ./pkg/diffyml/; \
 	done
 
 fuzz-long:
-	@for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder FuzzDocumentParser; do \
+	@for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder; do \
 		echo "=== Fuzzing $$target for 5m ==="; \
 		go test -fuzz="^$${target}$$" -fuzztime=5m -run='^$$' ./pkg/diffyml/; \
 	done

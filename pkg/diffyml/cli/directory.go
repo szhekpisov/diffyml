@@ -6,7 +6,8 @@ package cli
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/szhekpisov/diffyml/pkg/diffyml"
@@ -91,11 +92,7 @@ func emitDirectorySummary(cfg *CLIConfig, rc *RunConfig, groups []diffyml.DiffGr
 // buildFilePairsFromMap builds a sorted slice of FilePair from an in-memory map
 // (used for testing).
 func buildFilePairsFromMap(m map[string][2][]byte) []diffyml.FilePair {
-	names := make([]string, 0, len(m))
-	for name := range m {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(m))
 
 	pairs := make([]diffyml.FilePair, 0, len(names))
 	for _, name := range names {
@@ -138,8 +135,8 @@ func processDirPair(
 
 // buildDirFilePairs builds the file pair plan for directory comparison.
 func buildDirFilePairs(rc *RunConfig, fromDir, toDir string) ([]diffyml.FilePair, error) {
-	if rc.FilePairs != nil {
-		return buildFilePairsFromMap(rc.FilePairs), nil
+	if rc.filePairs != nil {
+		return buildFilePairsFromMap(rc.filePairs), nil
 	}
 	return diffyml.BuildFilePairPlan(fromDir, toDir)
 }
@@ -196,21 +193,21 @@ func runDirectory(cfg *CLIConfig, rc *RunConfig, fromDir, toDir string) *ExitRes
 	pairs, err := buildDirFilePairs(rc, fromDir, toDir)
 	if err != nil {
 		fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-		return NewExitResult(ExitCodeError, err)
+		return newExitResult(ExitCodeError, err)
 	}
 
 	formatter, formatOpts, err := setupFormatting(cfg)
 	if err != nil {
 		fmt.Fprintf(rc.Stderr, "Error: %v\n", err)
-		return NewExitResult(ExitCodeError, err)
+		return newExitResult(ExitCodeError, err)
 	}
 
-	compareOpts := cfg.ToCompareOptions()
+	compareOpts := cfg.toCompareOptions()
 	if cfg.Swap {
 		compareOpts.Swap = false
 	}
-	filterOpts := cfg.ToFilterOptions()
-	maskOpts := cfg.ToMaskOptions()
+	filterOpts := cfg.toFilterOptions()
+	maskOpts := cfg.toMaskOptions()
 
 	sf, isStructured := formatter.(diffyml.StructuredFormatter)
 
@@ -231,7 +228,7 @@ func runDirectory(cfg *CLIConfig, rc *RunConfig, fromDir, toDir string) *ExitRes
 		if totalReport != nil {
 			pairReport = &diffyml.FilterReport{}
 		}
-		diffs, diffErr := processDirPair(pair, rc.FilePairs, compareOpts, maskOpts, filterOpts, pairReport)
+		diffs, diffErr := processDirPair(pair, rc.filePairs, compareOpts, maskOpts, filterOpts, pairReport)
 		if diffErr != nil {
 			fmt.Fprintf(rc.Stderr, "Error: %v\n", diffErr)
 			c.hasErrors = true
@@ -260,10 +257,10 @@ func runDirectory(cfg *CLIConfig, rc *RunConfig, fromDir, toDir string) *ExitRes
 	}
 
 	if cfg.SetExitCode && c.hasDiffs {
-		return NewExitResult(ExitCodeDifferences, nil)
+		return newExitResult(ExitCodeDifferences, nil)
 	}
 	if c.hasErrors {
-		return NewExitResult(ExitCodeError, nil)
+		return newExitResult(ExitCodeError, nil)
 	}
-	return NewExitResult(ExitCodeSuccess, nil)
+	return newExitResult(ExitCodeSuccess, nil)
 }

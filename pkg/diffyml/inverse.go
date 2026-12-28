@@ -158,7 +158,7 @@ func (c *docComparator) descendUnchangedMapping(path DiffPath, fromN, toN *yaml.
 		fromVal := fromN.Content[fromIdx[key]+1]
 		toVal := toN.Content[toPos+1]
 		// Map child: a collapse here is a map entry, not a list item.
-		diffs = append(diffs, c.collectUnchanged(path.Append(key), fromVal, toVal, false)...)
+		diffs = append(diffs, c.collectUnchanged(path.append(key), fromVal, toVal, false)...)
 	}
 
 	return diffs
@@ -184,7 +184,7 @@ func (c *docComparator) collectUnchangedSequence(path DiffPath, fromN, toN *yaml
 	var diffs []Difference
 	for i := range minLen {
 		// Sequence element: a collapse here is a list item.
-		diffs = append(diffs, c.collectUnchanged(path.Append(strconv.Itoa(i)), from[i], to[i], true)...)
+		diffs = append(diffs, c.collectUnchanged(path.append(strconv.Itoa(i)), from[i], to[i], true)...)
 	}
 
 	return diffs
@@ -206,7 +206,7 @@ func (c *docComparator) collectUnchangedUnorderedItems(path DiffPath, from, to [
 	var diffs []Difference
 	for fi, fromIdx := range fromIdxs {
 		if tj := fromMatch[fi]; tj >= 0 {
-			diffs = append(diffs, c.unchangedEntry(path.Append(strconv.Itoa(fromIdx)), from[fromIdx], to[toIdxs[tj]], true))
+			diffs = append(diffs, c.unchangedEntry(path.append(strconv.Itoa(fromIdx)), from[fromIdx], to[toIdxs[tj]], true))
 		}
 	}
 
@@ -222,7 +222,7 @@ func (c *docComparator) collectUnchangedUnorderedItems(path DiffPath, from, to [
 			tj++
 			continue
 		}
-		diffs = append(diffs, c.collectUnchanged(path.Append(strconv.Itoa(fromIdxs[fi])), from[fromIdxs[fi]], to[toIdxs[tj]], true)...)
+		diffs = append(diffs, c.collectUnchanged(path.append(strconv.Itoa(fromIdxs[fi])), from[fromIdxs[fi]], to[toIdxs[tj]], true)...)
 		fi++
 		tj++
 	}
@@ -247,7 +247,7 @@ func (c *docComparator) collectUnchangedSequenceByIdentifier(path DiffPath, from
 			continue
 		}
 		// Identifier-matched sequence element: a collapse here is a list item.
-		diffs = append(diffs, c.collectUnchanged(path.Append(sprintIdentifier(id)), from[i], to[toPos], true)...)
+		diffs = append(diffs, c.collectUnchanged(path.append(sprintIdentifier(id)), from[i], to[toPos], true)...)
 	}
 
 	// Order-independent fallback for items without a usable identifier, mirroring

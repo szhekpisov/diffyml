@@ -81,7 +81,7 @@ func TestBuildPrompt_MultipleFiles(t *testing.T) {
 func TestBuildPrompt_Truncation(t *testing.T) {
 	// Create enough diffs to exceed ~8000 chars
 	var diffs []diffyml.Difference
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		diffs = append(diffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("very.long.path.segment.", 5)+"key", ".")),
 			Type: diffyml.DiffModified,
@@ -120,7 +120,7 @@ func TestSystemPrompt_NotEmpty(t *testing.T) {
 
 func TestNewSummarizer_DefaultModel(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("")
+	s := newSummarizer("")
 	if s.model != defaultModel {
 		t.Errorf("NewSummarizer(\"\").model = %q, want %q", s.model, defaultModel)
 	}
@@ -128,7 +128,7 @@ func TestNewSummarizer_DefaultModel(t *testing.T) {
 
 func TestNewSummarizer_CustomModel(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("claude-sonnet-4-20250514")
+	s := newSummarizer("claude-sonnet-4-20250514")
 	if s.model != "claude-sonnet-4-20250514" {
 		t.Errorf("NewSummarizer custom model = %q, want %q", s.model, "claude-sonnet-4-20250514")
 	}
@@ -139,7 +139,7 @@ func TestSummarize_Success(t *testing.T) {
 		statusCode: 200,
 		body:       `{"content":[{"type":"text","text":"The replicas were increased from 3 to 5."}]}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{
@@ -150,7 +150,7 @@ func TestSummarize_Success(t *testing.T) {
 		},
 	}
 
-	summary, err := s.Summarize(context.Background(), groups)
+	summary, err := s.summarize(context.Background(), groups)
 	if err != nil {
 		t.Fatalf("Summarize() error = %v", err)
 	}
@@ -174,13 +174,13 @@ func TestSummarize_NetworkError(t *testing.T) {
 	mock := &mockHTTPDoer{
 		err: context.DeadlineExceeded,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for network failure")
 	}
@@ -191,13 +191,13 @@ func TestSummarize_Auth401(t *testing.T) {
 		statusCode: 401,
 		body:       `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 401")
 	}
@@ -211,13 +211,13 @@ func TestSummarize_RateLimit429(t *testing.T) {
 		statusCode: 429,
 		body:       `{"type":"error","error":{"type":"rate_limit_error","message":"rate limited"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 429")
 	}
@@ -231,13 +231,13 @@ func TestSummarize_ServerError500(t *testing.T) {
 		statusCode: 500,
 		body:       `{"type":"error","error":{"type":"api_error","message":"internal error"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 500")
 	}
@@ -251,13 +251,13 @@ func TestSummarize_MalformedResponse(t *testing.T) {
 		statusCode: 200,
 		body:       `{"content":[]}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for malformed response")
 	}
@@ -271,13 +271,13 @@ func TestSummarize_EmptyTextBlock(t *testing.T) {
 		statusCode: 200,
 		body:       `{"content":[{"type":"text","text":""}]}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for empty text")
 	}
@@ -291,13 +291,13 @@ func TestSummarize_Timeout(t *testing.T) {
 		statusCode: 200,
 		body:       `{"content":[{"type":"text","text":"ok"}]}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(ctx, groups)
+	_, err := s.summarize(ctx, groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for cancelled context")
 	}
@@ -308,13 +308,13 @@ func TestSummarize_APIErrorInBody(t *testing.T) {
 		statusCode: 400,
 		body:       `{"type":"error","error":{"type":"invalid_request_error","message":"model not found"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 400")
 	}
@@ -328,13 +328,13 @@ func TestSummarize_NoTextContentBlock(t *testing.T) {
 		statusCode: 200,
 		body:       `{"content":[{"type":"tool_use","text":"irrelevant"}]}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error when no text block found")
 	}
@@ -345,18 +345,18 @@ func TestSummarize_NoTextContentBlock(t *testing.T) {
 func TestNewSummarizerWithClient_CustomModelPreserved(t *testing.T) {
 	// summarizer.go:60 — custom model should be preserved, not replaced by default
 	mock := &mockHTTPDoer{statusCode: 200, body: `{"content":[{"type":"text","text":"ok"}]}`}
-	s := NewSummarizerWithClient("my-custom-model", "test-key", mock)
+	s := newSummarizerWithClient("my-custom-model", "test-key", mock)
 	if s.model != "my-custom-model" {
-		t.Errorf("NewSummarizerWithClient model = %q, want %q", s.model, "my-custom-model")
+		t.Errorf("newSummarizerWithClient model = %q, want %q", s.model, "my-custom-model")
 	}
 }
 
 func TestNewSummarizerWithClient_EmptyModelDefault(t *testing.T) {
 	// summarizer.go:60 — empty model should be replaced by default
 	mock := &mockHTTPDoer{statusCode: 200, body: `{"content":[{"type":"text","text":"ok"}]}`}
-	s := NewSummarizerWithClient("", "test-key", mock)
+	s := newSummarizerWithClient("", "test-key", mock)
 	if s.model != defaultModel {
-		t.Errorf("NewSummarizerWithClient empty model = %q, want %q", s.model, defaultModel)
+		t.Errorf("newSummarizerWithClient empty model = %q, want %q", s.model, defaultModel)
 	}
 }
 
@@ -366,13 +366,13 @@ func TestSummarize_ServerError500_IncludesMessage(t *testing.T) {
 		statusCode: 500,
 		body:       `{"type":"error","error":{"type":"api_error","message":"internal error"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err == nil {
 		t.Fatal("Summarize() expected error for 500")
 	}
@@ -384,7 +384,7 @@ func TestSummarize_ServerError500_IncludesMessage(t *testing.T) {
 
 func TestBuildPrompt_SingleOversizedGroup(t *testing.T) {
 	var diffs []diffyml.Difference
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		diffs = append(diffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("very.long.path.", 10)+"key", ".")),
 			Type: diffyml.DiffModified,
@@ -416,7 +416,7 @@ func TestBuildPrompt_SingleOversizedGroup(t *testing.T) {
 func TestBuildPrompt_TruncationRemainingCount(t *testing.T) {
 	// summarizer.go:220 — remaining file count must be correct
 	var bigDiffs []diffyml.Difference
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		bigDiffs = append(bigDiffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("path.", 10)+"key", ".")),
 			Type: diffyml.DiffModified,
@@ -656,13 +656,13 @@ func TestSummarize_APIKeyNotInError(t *testing.T) {
 		statusCode: 401,
 		body:       `{"type":"error","error":{"type":"authentication_error","message":"invalid"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "secret-api-key-12345", mock)
+	s := newSummarizerWithClient("test-model", "secret-api-key-12345", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(context.Background(), groups)
+	_, err := s.summarize(context.Background(), groups)
 	if err != nil && strings.Contains(err.Error(), "secret-api-key-12345") {
 		t.Error("API key should never appear in error messages")
 	}

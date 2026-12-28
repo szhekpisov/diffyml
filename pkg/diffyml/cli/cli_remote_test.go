@@ -25,7 +25,7 @@ func TestRun_RemoteFromFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.ToContent = []byte(toYAML)
+	rc.toContent = []byte(toYAML)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -91,7 +91,7 @@ func TestRun_RemoteWithSwap(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.ToContent = []byte(toYAML)
+	rc.toContent = []byte(toYAML)
 
 	result := Run(cfg, rc)
 	// With swap and differences, and -s flag, should return ExitCodeDifferences
@@ -124,7 +124,7 @@ func TestRun_RemoteWithFilters(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.ToContent = []byte(toYAML)
+	rc.toContent = []byte(toYAML)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {

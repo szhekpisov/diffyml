@@ -184,11 +184,9 @@ func TestInspectCertHelpers_PassThrough(t *testing.T) {
 }
 
 func TestGitHubFormatter_CertInspection_ChainIsNotSummarized(t *testing.T) {
-	// A bundle is not a single certificate, so IsPEMCertificate rejects it —
-	// but FormatCertificate would happily decode only its *first* block and
-	// report the bundle as that one cert, silently hiding the rest. The
-	// IsPEMCertificate guard is what stops that, on both the single-value and
-	// the modified-pair path.
+	// A bundle is not a single certificate, so parseSinglePEMCert rejects it
+	// rather than decoding only its first block and silently hiding the rest,
+	// on both the single-value and the modified-pair path.
 	first, second := githubTestCerts(t)
 	chain := first + second
 

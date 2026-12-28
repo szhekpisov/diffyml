@@ -41,7 +41,7 @@ func TestInverseFormat_CompactHeaderUnchangedZeroUnaffected(t *testing.T) {
 
 func TestInverseFormat_CompactColor(t *testing.T) {
 	opts := &FormatOptions{Color: true, Unchanged: true}
-	ctx := resolvedPalette(opts).ColorCode(ColorRoleContext, false)
+	ctx := resolvedPalette(opts).colorCode(colorRoleContext, false)
 	out := (&CompactFormatter{}).Format(
 		[]Difference{unchangedScalarDiff(DiffPath{"image", "repo"}, "nginx")}, opts,
 	)
@@ -84,15 +84,11 @@ func TestInverseFormat_Brief(t *testing.T) {
 	if strings.TrimSpace(out) != "2 unchanged" {
 		t.Errorf("expected '2 unchanged', got %q", out)
 	}
-	single := (&BriefFormatter{}).FormatSingle(diffs[0], nil)
-	if single != "= a\n" {
-		t.Errorf("expected '= a', got %q", single)
-	}
 }
 
 func TestInverseFormat_GitHub(t *testing.T) {
 	diff := unchangedScalarDiff(DiffPath{"a"}, "x")
-	out := (&GitHubFormatter{}).FormatSingle(diff, nil)
+	out := (&GitHubFormatter{}).Format([]Difference{diff}, nil)
 	if !strings.Contains(out, "::notice title=YAML Unchanged::") {
 		t.Errorf("expected notice/YAML Unchanged, got %q", out)
 	}
@@ -256,7 +252,7 @@ func TestInverseFormat_DetailedNeutralPalette(t *testing.T) {
 		opts    *FormatOptions
 		neutral string // a color code unique to the neutral palette
 	}{
-		{"truecolor", &FormatOptions{Color: true, TrueColor: true}, TrueColorCode(220, 220, 220)},
+		{"truecolor", &FormatOptions{Color: true, TrueColor: true}, trueColorCode(220, 220, 220)},
 		{"flat", &FormatOptions{Color: true, TrueColor: false}, colorWhite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

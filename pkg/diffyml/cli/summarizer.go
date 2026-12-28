@@ -1,8 +1,8 @@
 // summarizer.go - AI-powered summary generation for YAML differences.
 //
 // Uses the Anthropic Messages API to generate natural language summaries.
-// Key types: Summarizer, httpDoer interface.
-// Key functions: NewSummarizer, Summarize, buildPrompt.
+// Key types: summarizer, httpDoer interface.
+// Key functions: newSummarizer, summarize, buildPrompt.
 package cli
 
 import (
@@ -31,36 +31,27 @@ type httpDoer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
 
-// Summarizer generates AI-powered summaries of YAML differences.
-type Summarizer struct {
+// summarizer generates AI-powered summaries of YAML differences.
+type summarizer struct {
 	client httpDoer
 	apiKey string
 	model  string
 	apiURL string // overridable for testing; defaults to anthropicAPIURL
 }
 
-// NewSummarizer creates a summarizer with the specified model.
+// newSummarizer creates a summarizer with the specified model.
 // If model is empty, defaults to claude-haiku-4-5-20251001.
 // Reads ANTHROPIC_API_KEY from the environment.
-func NewSummarizer(model string) *Summarizer {
-	if model == "" {
-		model = defaultModel
-	}
-	return &Summarizer{
-		client: &http.Client{},
-		apiKey: os.Getenv("ANTHROPIC_API_KEY"),
-		model:  model,
-		apiURL: anthropicAPIURL,
-	}
+func newSummarizer(model string) *summarizer {
+	return newSummarizerWithClient(model, os.Getenv("ANTHROPIC_API_KEY"), &http.Client{})
 }
 
-// NewSummarizerWithClient creates a summarizer with an injected httpDoer.
-// Used in tests to supply a mock HTTP client.
-func NewSummarizerWithClient(model string, apiKey string, client httpDoer) *Summarizer {
+// newSummarizerWithClient creates a summarizer with an injected httpDoer.
+func newSummarizerWithClient(model string, apiKey string, client httpDoer) *summarizer {
 	if model == "" {
 		model = defaultModel
 	}
-	return &Summarizer{
+	return &summarizer{
 		client: client,
 		apiKey: apiKey,
 		model:  model,
@@ -97,9 +88,9 @@ type apiError struct {
 	Message string `json:"message"`
 }
 
-// Summarize generates a natural language summary of the given differences.
+// summarize generates a natural language summary of the given differences.
 // Returns the summary text or an error if the API call fails.
-func (s *Summarizer) Summarize(ctx context.Context, groups []diffyml.DiffGroup) (string, error) {
+func (s *summarizer) summarize(ctx context.Context, groups []diffyml.DiffGroup) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
 
@@ -112,10 +103,8 @@ func (s *Summarizer) Summarize(ctx context.Context, groups []diffyml.DiffGroup) 
 		Messages:  []messageParam{{Role: "user", Content: prompt}},
 	}
 
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal request: %w", err)
-	}
+	// messagesRequest contains only strings, int, and a slice of string structs, so json.Marshal cannot fail.
+	body, _ := json.Marshal(reqBody)
 
 	// Check context before making the request
 	if ctxErr := ctx.Err(); ctxErr != nil {

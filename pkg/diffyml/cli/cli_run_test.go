@@ -28,7 +28,7 @@ func TestRunConfig_Defaults(t *testing.T) {
 
 func TestWriteNeatExplain(t *testing.T) {
 	cfg := NewCLIConfig()
-	patterns := diffyml.NeatPatterns(cfg.ToNeatOptions())
+	patterns := diffyml.NeatPatterns(cfg.toNeatOptions())
 	if len(patterns) < 2 {
 		t.Fatalf("need at least two neat patterns, got %d", len(patterns))
 	}
@@ -113,8 +113,8 @@ func TestRun_CompareIdenticalContent(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -133,8 +133,8 @@ func TestRun_CompareWithDifferences_NoSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	// Without -s flag, should return 0 even with differences
@@ -154,8 +154,8 @@ func TestRun_CompareWithDifferences_WithSetExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	// With -s flag, should return 1 when differences found
@@ -175,8 +175,8 @@ func TestRun_OutputToStdout(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -201,8 +201,8 @@ func TestRun_WithFiltering(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -227,8 +227,8 @@ func TestRun_OmitHeader(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -250,8 +250,8 @@ func TestRun_BriefOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	Run(cfg, rc)
 
@@ -273,8 +273,8 @@ func TestRun_InvalidYAML(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(invalidYAML)
-	rc.ToContent = []byte(validYAML)
+	rc.fromContent = []byte(invalidYAML)
+	rc.toContent = []byte(validYAML)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeError {
@@ -294,8 +294,8 @@ func TestRun_IgnoreOrderChanges(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	// With ignore order, same elements in different order = no difference
@@ -450,8 +450,8 @@ func TestRun_BothFiles_NoRegression(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeDifferences {
@@ -478,8 +478,8 @@ func TestRun_PreloadedContent_SkipsDirectoryDetection(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("key: value1\n")
-	rc.ToContent = []byte("key: value2\n")
+	rc.fromContent = []byte("key: value1\n")
+	rc.toContent = []byte("key: value2\n")
 
 	result := Run(cfg, rc)
 	// Should use file-mode with pre-loaded content, not directory mode
@@ -506,8 +506,8 @@ func TestRun_GitLab_SetsFilePathFromToFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 	cfg.ToFile = "deploy.yaml"
 
 	Run(cfg, rc)
@@ -530,8 +530,8 @@ func TestRun_GitLab_StripsDotSlashPrefix(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 	cfg.ToFile = "./deploy.yaml"
 
 	Run(cfg, rc)
@@ -562,8 +562,8 @@ func TestRun_GitLab_ConvertsAbsoluteToRelative(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 	cfg.ToFile = filepath.Join(cwd, "deploy.yaml")
 
 	Run(cfg, rc)
@@ -586,8 +586,8 @@ func TestRun_GitLab_FallbackOnParentTraversingPath(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 	// Use an absolute path that's outside CWD, which will produce ../..
 	cfg.ToFile = "/nonexistent/outside/deploy.yaml"
 
@@ -629,8 +629,8 @@ func TestRun_GitExternalDiff_YAMLWithDiffs_UsesDisplayPath(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -656,8 +656,8 @@ func TestRun_GitExternalDiff_FileHeader(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -684,8 +684,8 @@ func TestRun_GitExternalDiff_FileHeader_NewFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte{}
-	rc.ToContent = []byte("key: value\n")
+	rc.fromContent = []byte{}
+	rc.toContent = []byte("key: value\n")
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -712,8 +712,8 @@ func TestRun_GitExternalDiff_FileHeader_DeletedFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("key: value\n")
-	rc.ToContent = []byte{}
+	rc.fromContent = []byte("key: value\n")
+	rc.toContent = []byte{}
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -785,8 +785,8 @@ func TestRun_GitExternalDiff_DevNull_NewFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte{} // empty = /dev/null
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte{} // empty = /dev/null
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -809,8 +809,8 @@ func TestRun_GitExternalDiff_DevNull_DeletedFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte{} // empty = /dev/null
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte{} // empty = /dev/null
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -834,8 +834,8 @@ func TestRun_GitExternalDiff_SetExitCode_Suppressed(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -857,8 +857,8 @@ func TestRun_GitExternalDiff_NoDiffs_Exit0(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml)
-	rc.ToContent = []byte(yaml)
+	rc.fromContent = []byte(yaml)
+	rc.toContent = []byte(yaml)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -879,8 +879,8 @@ func TestRun_GitExternalDiff_AutoForcesColor(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -904,8 +904,8 @@ func TestRun_GitExternalDiff_ColorNeverRespected(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -929,8 +929,8 @@ func TestRun_GitExternalDiff_AutoForcesTrueColor(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -954,8 +954,8 @@ func TestRun_GitExternalDiff_TrueColorNeverRespected(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -997,8 +997,8 @@ func TestRun_GitExternalDiff_FullPipeline_ParseArgsThenRun(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	// --set-exit-code is suppressed in git external diff mode (git aborts on non-zero)
@@ -1020,8 +1020,8 @@ func TestRun_GitExternalDiff_ParseError_NonFatal(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("valid: yaml\n")
-	rc.ToContent = []byte(":\n  bad:\n    - [unmatched")
+	rc.fromContent = []byte("valid: yaml\n")
+	rc.toContent = []byte(":\n  bad:\n    - [unmatched")
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -1073,8 +1073,8 @@ func TestRun_GitExternalDiff_RenameHeader(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeSuccess {
@@ -1124,8 +1124,8 @@ func TestRun_TrueColorAlways(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -1155,8 +1155,8 @@ func TestRun_TrueColorNever_OverridesAutoDetection(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {
@@ -1188,8 +1188,8 @@ func TestRun_TrueColorAuto_EnabledByCOLORTERM(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte(yaml1)
-	rc.ToContent = []byte(yaml2)
+	rc.fromContent = []byte(yaml1)
+	rc.toContent = []byte(yaml2)
 
 	result := Run(cfg, rc)
 	if result.Code == ExitCodeError {

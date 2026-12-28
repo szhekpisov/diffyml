@@ -137,12 +137,7 @@ func (c *docComparator) walkPositionalDocs(from, to []*yaml.Node, walk func(Diff
 }
 
 func hasKubernetesDocNode(docs []*yaml.Node) bool {
-	for _, doc := range docs {
-		if isKubernetesResourceNode(doc) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(docs, isKubernetesResourceNode)
 }
 
 // resolveNode unwraps DocumentNode wrappers and dereferences AliasNodes. Stage-2
@@ -404,7 +399,7 @@ func (c *docComparator) compareMappingNodes(path DiffPath, fromN, toN *yaml.Node
 		}
 
 		toVal := toN.Content[toPos+1]
-		childPath := path.Append(key)
+		childPath := path.append(key)
 		diffs = append(diffs, c.compareNodes(childPath, fromVal, toVal)...)
 	}
 
@@ -530,12 +525,12 @@ func (c *docComparator) compareSequenceNodesPositional(path DiffPath, fromN, toN
 	minLen := min(len(from), len(to))
 
 	for i := range minLen {
-		childPath := path.Append(strconv.Itoa(i))
+		childPath := path.append(strconv.Itoa(i))
 		diffs = append(diffs, c.compareNodes(childPath, from[i], to[i])...)
 	}
 	for i := minLen; i < len(to); i++ {
 		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(i)),
+			Path: path.append(strconv.Itoa(i)),
 			Type: DiffAdded,
 			From: nil,
 			To:   nodeToInterfaceWithBudget(to[i], c.cycles.budget),
@@ -543,7 +538,7 @@ func (c *docComparator) compareSequenceNodesPositional(path DiffPath, fromN, toN
 	}
 	for i := minLen; i < len(from); i++ {
 		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(i)),
+			Path: path.append(strconv.Itoa(i)),
 			Type: DiffRemoved,
 			From: nodeToInterfaceWithBudget(from[i], c.cycles.budget),
 			To:   nil,
@@ -559,12 +554,7 @@ func nodeHasAlias(n *yaml.Node) bool {
 	if n.Kind == yaml.AliasNode {
 		return true
 	}
-	for _, c := range n.Content {
-		if nodeHasAlias(c) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(n.Content, nodeHasAlias)
 }
 
 // iotaIndices returns [0, 1, ..., n-1] for unordered sequence matching.
@@ -742,7 +732,7 @@ func (c *docComparator) compareUnidentifiedItems(path DiffPath, from, to []*yaml
 			tj++
 			continue
 		}
-		diffs = append(diffs, c.compareNodes(path.Append(strconv.Itoa(fromNoID[fi])), from[fromNoID[fi]], to[toNoID[tj]])...)
+		diffs = append(diffs, c.compareNodes(path.append(strconv.Itoa(fromNoID[fi])), from[fromNoID[fi]], to[toNoID[tj]])...)
 		fi++
 		tj++
 	}
@@ -751,7 +741,7 @@ func (c *docComparator) compareUnidentifiedItems(path DiffPath, from, to []*yaml
 			continue
 		}
 		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(fromNoID[fi])),
+			Path: path.append(strconv.Itoa(fromNoID[fi])),
 			Type: DiffRemoved,
 			From: nodeToInterfaceWithBudget(from[fromNoID[fi]], c.cycles.budget),
 		})
@@ -761,7 +751,7 @@ func (c *docComparator) compareUnidentifiedItems(path DiffPath, from, to []*yaml
 			continue
 		}
 		diffs = append(diffs, Difference{
-			Path: path.Append(strconv.Itoa(toNoID[tj])),
+			Path: path.append(strconv.Itoa(toNoID[tj])),
 			Type: DiffAdded,
 			To:   nodeToInterfaceWithBudget(to[toNoID[tj]], c.cycles.budget),
 		})
@@ -797,14 +787,14 @@ func (c *docComparator) compareSequenceNodesByIdentifier(path DiffPath, fromN, t
 		if !ok {
 			diffs = append(diffs, Difference{
 				Path:      path,
-				patchPath: path.Append(strconv.Itoa(fromPos)),
+				patchPath: path.append(strconv.Itoa(fromPos)),
 				Type:      DiffRemoved,
 				From:      nodeToInterfaceWithBudget(fromItem, c.cycles.budget),
 				To:        nil,
 			})
 			continue
 		}
-		childPath := path.Append(sprintIdentifier(id))
+		childPath := path.append(sprintIdentifier(id))
 		childDiffs := c.compareNodes(childPath, fromItem, to[toPos])
 		idxSeg := strconv.Itoa(fromPos)
 		for j := range childDiffs {
@@ -824,7 +814,7 @@ func (c *docComparator) compareSequenceNodesByIdentifier(path DiffPath, fromN, t
 		if _, inFrom := fromIdx.byID[id]; !inFrom {
 			diffs = append(diffs, Difference{
 				Path:      path,
-				patchPath: path.Append("-"),
+				patchPath: path.append("-"),
 				Type:      DiffAdded,
 				From:      nil,
 				To:        nodeToInterfaceWithBudget(to[i], c.cycles.budget),

@@ -252,12 +252,12 @@ func TestDiffPath_GoPatchString(t *testing.T) {
 func TestColorMode_Always(t *testing.T) {
 	mode := ColorModeAlways
 	// ColorModeAlways should always enable color
-	enabled := ResolveColorMode(mode, false)
+	enabled := resolveColorMode(mode, false)
 	if !enabled {
 		t.Error("ColorModeAlways should enable color even when not a terminal")
 	}
 
-	enabled = ResolveColorMode(mode, true)
+	enabled = resolveColorMode(mode, true)
 	if !enabled {
 		t.Error("ColorModeAlways should enable color when terminal")
 	}
@@ -266,12 +266,12 @@ func TestColorMode_Always(t *testing.T) {
 func TestColorMode_Never(t *testing.T) {
 	mode := ColorModeNever
 	// ColorModeNever should never enable color
-	enabled := ResolveColorMode(mode, true)
+	enabled := resolveColorMode(mode, true)
 	if enabled {
 		t.Error("ColorModeNever should disable color even when terminal")
 	}
 
-	enabled = ResolveColorMode(mode, false)
+	enabled = resolveColorMode(mode, false)
 	if enabled {
 		t.Error("ColorModeNever should disable color when not a terminal")
 	}
@@ -281,13 +281,13 @@ func TestColorMode_Auto(t *testing.T) {
 	mode := ColorModeAuto
 
 	// Auto should enable color when terminal
-	enabled := ResolveColorMode(mode, true)
+	enabled := resolveColorMode(mode, true)
 	if !enabled {
 		t.Error("ColorModeAuto should enable color when terminal")
 	}
 
 	// Auto should disable color when not a terminal
-	enabled = ResolveColorMode(mode, false)
+	enabled = resolveColorMode(mode, false)
 	if enabled {
 		t.Error("ColorModeAuto should disable color when not terminal")
 	}
@@ -347,36 +347,36 @@ func TestColorConfig_New(t *testing.T) {
 
 func TestColorConfig_EnableColorForTerminal(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAuto, false)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if !cfg.ShouldUseColor() {
+	if !cfg.shouldUseColor() {
 		t.Error("ColorConfig with Auto mode and terminal should enable color")
 	}
 }
 
 func TestColorConfig_DisableColorForNonTerminal(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAuto, false)
-	cfg.SetIsTerminal(false)
+	cfg.isTerminal = false
 
-	if cfg.ShouldUseColor() {
+	if cfg.shouldUseColor() {
 		t.Error("ColorConfig with Auto mode and non-terminal should disable color")
 	}
 }
 
 func TestColorConfig_TrueColor(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, true)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if !cfg.ShouldUseTrueColor() {
+	if !cfg.shouldUseTrueColor() {
 		t.Error("ColorConfig with truecolor enabled should use true color")
 	}
 }
 
 func TestColorConfig_TrueColorDisabled(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, false)
-	cfg.SetIsTerminal(true)
+	cfg.isTerminal = true
 
-	if cfg.ShouldUseTrueColor() {
+	if cfg.shouldUseTrueColor() {
 		t.Error("ColorConfig without truecolor flag should not use true color")
 	}
 }
@@ -896,7 +896,7 @@ func TestGitHubFormatter_AnnotationLimitTruncation(t *testing.T) {
 
 	// Generate 13 warning diffs (DiffModified → ::warning)
 	var diffs []Difference
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("key%d", i)},
 			Type: DiffModified,
@@ -914,7 +914,7 @@ func TestGitHubFormatter_AnnotationLimitTruncation(t *testing.T) {
 	}
 
 	// First 10 lines should be ::warning commands
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if !strings.HasPrefix(lines[i], "::warning ") {
 			t.Errorf("line %d should be ::warning, got: %s", i, lines[i])
 		}
@@ -933,7 +933,7 @@ func TestGitHubFormatter_AnnotationLimitNotTriggered(t *testing.T) {
 
 	// Generate exactly 10 warning diffs — should not trigger summary
 	var diffs []Difference
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("key%d", i)},
 			Type: DiffModified,
@@ -961,14 +961,14 @@ func TestGitHubFormatter_AnnotationLimitMixedNotice(t *testing.T) {
 
 	// DiffAdded and DiffOrderChanged both map to ::notice — they share the budget
 	var diffs []Difference
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("added%d", i)},
 			Type: DiffAdded,
 			To:   "val",
 		})
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("order%d", i)},
 			Type: DiffOrderChanged,
@@ -1007,13 +1007,13 @@ func TestGitHubFormatter_AnnotationLimitMultipleTypes(t *testing.T) {
 
 	// 12 notices (DiffAdded) + 11 warnings (DiffModified) + 3 errors (DiffRemoved)
 	var diffs []Difference
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("a%d", i)}, Type: DiffAdded, To: "v"})
 	}
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("m%d", i)}, Type: DiffModified, From: "o", To: "n"})
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("r%d", i)}, Type: DiffRemoved, From: "v"})
 	}
 
@@ -1672,50 +1672,6 @@ func TestGitLabFormatter_BackwardCompat_SpecialCharsInValues(t *testing.T) {
 	}
 }
 
-// FormatSingle tests
-
-func TestFormatSingle_AllFormatters(t *testing.T) {
-	diffs := []Difference{
-		{Path: DiffPath{"key", "added"}, Type: DiffAdded, To: "value"},
-		{Path: DiffPath{"key", "removed"}, Type: DiffRemoved, From: "value"},
-		{Path: DiffPath{"key", "modified"}, Type: DiffModified, From: "old", To: "new"},
-		{Path: DiffPath{"key", "order"}, Type: DiffOrderChanged},
-	}
-	opts := DefaultFormatOptions()
-
-	type singleFormatter interface {
-		FormatSingle(diff Difference, opts *FormatOptions) string
-	}
-
-	formatters := map[string]singleFormatter{
-		"compact": &CompactFormatter{},
-		"brief":   &BriefFormatter{},
-		"github":  &GitHubFormatter{},
-		"gitlab":  &GitLabFormatter{},
-	}
-
-	for name, f := range formatters {
-		for _, diff := range diffs {
-			t.Run(name+"/"+diff.Path.String(), func(t *testing.T) {
-				output := f.FormatSingle(diff, opts)
-				if output == "" {
-					t.Errorf("%s.FormatSingle returned empty for %s", name, diff.Path.String())
-				}
-			})
-		}
-	}
-}
-
-func TestCompactFormatter_FormatSingle_NilOpts(t *testing.T) {
-	f := &CompactFormatter{}
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: "value"}
-
-	output := f.FormatSingle(diff, nil)
-	if output == "" {
-		t.Error("FormatSingle with nil opts should produce output")
-	}
-}
-
 // Inline format with color for all diff types
 
 func TestCompactFormatter_InlineColor(t *testing.T) {
@@ -1724,21 +1680,24 @@ func TestCompactFormatter_InlineColor(t *testing.T) {
 	opts.Color = true
 
 	diffs := []Difference{
-		{Path: DiffPath{"key", "a"}, Type: DiffAdded, To: "new"},
+		{Path: DiffPath{"key", "a"}, DocumentName: "doc1", Type: DiffAdded, To: "new"},
 		{Path: DiffPath{"key", "r"}, Type: DiffRemoved, From: "old"},
 		{Path: DiffPath{"key", "m"}, Type: DiffModified, From: "old", To: "new"},
 		{Path: DiffPath{"key", "o"}, Type: DiffOrderChanged},
 	}
 
 	output := f.Format(diffs, opts)
-	if !strings.Contains(output, colorGreen) {
-		t.Errorf("expected green color in output, got: %s", output)
+	wantSubstrs := []string{
+		colorYellow + "Found 4 difference(s)" + colorReset,
+		colorGreen + "+" + colorReset + " key.a " + colorCyan + "(doc1)" + colorReset + " : " + colorGreen + "new" + colorReset,
+		colorRed + "-" + colorReset + " key.r : " + colorRed + "old" + colorReset,
+		colorYellow + "±" + colorReset + " key.m : " + colorRed + "old" + colorReset + " → " + colorGreen + "new" + colorReset,
+		colorYellow + "⇆" + colorReset + " key.o (order changed)",
 	}
-	if !strings.Contains(output, colorRed) {
-		t.Errorf("expected red color in output, got: %s", output)
-	}
-	if !strings.Contains(output, colorYellow) {
-		t.Errorf("expected yellow color in output, got: %s", output)
+	for _, want := range wantSubstrs {
+		if !strings.Contains(output, want) {
+			t.Errorf("expected output to contain %q, got:\n%q", want, output)
+		}
 	}
 }
 
@@ -1755,13 +1714,20 @@ func TestCompactFormatter_InlineDiffBold(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	// Changed parts should be bold
+	// Changed parts should be bold on both from and to sides
 	if !strings.Contains(output, styleBold) {
 		t.Errorf("expected bold styling for changed inline diff segments, got: %q", output)
 	}
-	// Arrow separator should still be present
-	if !strings.Contains(output, " → ") {
-		t.Errorf("expected arrow separator, got: %q", output)
+	// Verify both sides around the arrow separator are rendered with their colors
+	before, after, ok := strings.Cut(output, " → ")
+	if !ok {
+		t.Fatalf("expected arrow separator, got: %q", output)
+	}
+	if !strings.Contains(before, colorRed) || !strings.Contains(before, "20") {
+		t.Errorf("expected removed inline diff segments before arrow, got: %q", before)
+	}
+	if !strings.Contains(after, colorGreen) || !strings.Contains(after, "21") {
+		t.Errorf("expected added inline diff segments after arrow, got: %q", after)
 	}
 }
 
@@ -1777,11 +1743,9 @@ func TestCompactFormatter_InlineDiffFallback(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	if !strings.Contains(output, "alpha") || !strings.Contains(output, "omega") {
-		t.Errorf("expected both values in fallback output, got: %q", output)
-	}
-	if !strings.Contains(output, " → ") {
-		t.Errorf("expected arrow separator, got: %q", output)
+	want := " : " + colorRed + "alpha" + colorReset + " → " + colorGreen + "omega" + colorReset
+	if !strings.Contains(output, want) {
+		t.Errorf("expected colored fallback output containing %q, got: %q", want, output)
 	}
 }
 
@@ -1818,7 +1782,7 @@ func TestCompactFormatter_TrueColor_InlineDiffDimmed(t *testing.T) {
 
 	output := f.Format(diffs, opts)
 	// Should have dimmed colors for unchanged parts
-	dimRed := TrueColorCode((DetailedRedR+128)/2, (DetailedRedG+128)/2, (DetailedRedB+128)/2)
+	dimRed := trueColorCode((detailedRedR+128)/2, (detailedRedG+128)/2, (detailedRedB+128)/2)
 	if !strings.Contains(output, dimRed) {
 		t.Errorf("expected dimmed red color, got: %q", output)
 	}
@@ -1848,7 +1812,7 @@ func TestCompactFormatter_GoPatchStylePath(t *testing.T) {
 	opts.UseGoPatchStyle = true
 
 	diff := Difference{Path: DiffPath{"config", "items", "0", "name"}, Type: DiffModified, From: "old", To: "new"}
-	output := f.FormatSingle(diff, opts)
+	output := f.Format([]Difference{diff}, opts)
 	if !strings.Contains(output, "/config/items/0/name") {
 		t.Errorf("expected Go-Patch style path, got: %s", output)
 	}
@@ -1860,7 +1824,7 @@ func TestFormatValue_Nil(t *testing.T) {
 
 	// Modified diff with nil From value exercises formatValue(nil)
 	diff := Difference{Path: DiffPath{"key"}, Type: DiffModified, From: nil, To: "new"}
-	output := f.FormatSingle(diff, opts)
+	output := f.Format([]Difference{diff}, opts)
 	if !strings.Contains(output, "<nil>") {
 		t.Errorf("expected <nil> for nil value, got: %s", output)
 	}
@@ -2534,41 +2498,6 @@ func TestJSONFormatter_InfNaNValues(t *testing.T) {
 	}
 }
 
-func TestJSONFormatter_FormatSingle(t *testing.T) {
-	f := &JSONFormatter{}
-	diff := Difference{
-		Path: DiffPath{"spec", "replicas"},
-		Type: DiffModified,
-		From: 3,
-		To:   5,
-	}
-
-	output := f.FormatSingle(diff, DefaultFormatOptions())
-
-	var result map[string]any
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("FormatSingle output is not valid JSON: %v\noutput: %s", err, output)
-	}
-	if result["path"] != "spec.replicas" {
-		t.Errorf("expected path 'spec.replicas', got %v", result["path"])
-	}
-	if result["type"] != "modified" {
-		t.Errorf("expected type 'modified', got %v", result["type"])
-	}
-}
-
-func TestJSONFormatter_FormatSingle_NilOpts(t *testing.T) {
-	f := &JSONFormatter{}
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: "val"}
-
-	output := f.FormatSingle(diff, nil)
-
-	var result map[string]any
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("FormatSingle with nil opts is not valid JSON: %v", err)
-	}
-}
-
 func TestJSONFormatter_NestedListValues(t *testing.T) {
 	f := &JSONFormatter{}
 	diffs := []Difference{
@@ -2588,18 +2517,6 @@ func TestJSONFormatter_NestedListValues(t *testing.T) {
 	}
 	if len(toVal) != 3 {
 		t.Errorf("expected 3 items, got %d", len(toVal))
-	}
-}
-
-func TestJSONFormatter_FormatSingle_MarshalError(t *testing.T) {
-	f := &JSONFormatter{}
-	// A func value passes through jsonPrepareValue's default case
-	// but causes json.Marshal to fail.
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: func() {}}
-
-	output := f.FormatSingle(diff, DefaultFormatOptions())
-	if output != "{}\n" {
-		t.Errorf("expected fallback {}, got %q", output)
 	}
 }
 
@@ -3146,7 +3063,7 @@ func TestCompactFormatter_DocumentName(t *testing.T) {
 		To:           5,
 		DocumentName: "apps/v1/Deployment/web",
 	}
-	output := f.FormatSingle(diff, DefaultFormatOptions())
+	output := f.Format([]Difference{diff}, DefaultFormatOptions())
 	if !strings.Contains(output, "(apps/v1/Deployment/web)") {
 		t.Errorf("expected document name in compact output, got: %q", output)
 	}

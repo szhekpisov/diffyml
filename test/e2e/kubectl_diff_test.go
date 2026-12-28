@@ -164,8 +164,7 @@ func TestKubectlDiffWithDiffyml(t *testing.T) {
 
 		err := diffCmd.Run()
 		if err != nil {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) {
+			if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 				exitCode = exitErr.ExitCode()
 			} else {
 				t.Fatalf("kubectl diff failed unexpectedly: %v\nstderr: %s", err, errBuf.String())

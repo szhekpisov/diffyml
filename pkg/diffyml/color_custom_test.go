@@ -147,23 +147,34 @@ func TestNearestANSI(t *testing.T) {
 func TestCustomColorPalette_ColorCode_Default(t *testing.T) {
 	p := DefaultCustomColorPalette()
 
-	// Default palette should produce same results as existing functions
-	if got, want := p.ColorCode(ColorRoleAdded, false), DetailedColorCode(DiffAdded, false); got != want {
+	if got, want := p.colorCode(colorRoleAdded, false), colorGreen; got != want {
 		t.Errorf("Added 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleAdded, true), DetailedColorCode(DiffAdded, true); got != want {
+	if got, want := p.colorCode(colorRoleAdded, true), trueColorCode(detailedGreenR, detailedGreenG, detailedGreenB); got != want {
 		t.Errorf("Added TrueColor: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleRemoved, false), DetailedColorCode(DiffRemoved, false); got != want {
+	if got, want := p.colorCode(colorRoleRemoved, false), colorRed; got != want {
 		t.Errorf("Removed 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleModified, true), DetailedColorCode(DiffModified, true); got != want {
+	if got, want := p.colorCode(colorRoleRemoved, true), trueColorCode(detailedRedR, detailedRedG, detailedRedB); got != want {
+		t.Errorf("Removed TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleModified, false), colorYellow; got != want {
+		t.Errorf("Modified 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleModified, true), trueColorCode(detailedYellowR, detailedYellowG, detailedYellowB); got != want {
 		t.Errorf("Modified TrueColor: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleContext, false), ContextColorCode(false); got != want {
+	if got, want := p.colorCode(colorRoleContext, false), colorGray; got != want {
 		t.Errorf("Context 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleDocName, true), DocNameColorCode(true); got != want {
+	if got, want := p.colorCode(colorRoleContext, true), trueColorCode(detailedGrayR, detailedGrayG, detailedGrayB); got != want {
+		t.Errorf("Context TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleDocName, false), colorCyan; got != want {
+		t.Errorf("DocName 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleDocName, true), trueColorCode(detailedDocNameR, detailedDocNameG, detailedDocNameB); got != want {
 		t.Errorf("DocName TrueColor: got %q, want %q", got, want)
 	}
 }
@@ -173,21 +184,21 @@ func TestCustomColorPalette_ColorCode_Custom(t *testing.T) {
 	p.Added = &CustomColor{R: 106, G: 163, B: 165, ANSICode: colorCyan, IsCustom: true}
 
 	// Custom color in TrueColor mode
-	got := p.ColorCode(ColorRoleAdded, true)
-	want := TrueColorCode(106, 163, 165)
+	got := p.colorCode(colorRoleAdded, true)
+	want := trueColorCode(106, 163, 165)
 	if got != want {
 		t.Errorf("Custom Added TrueColor: got %q, want %q", got, want)
 	}
 
 	// Custom color in 8-color mode
-	got = p.ColorCode(ColorRoleAdded, false)
+	got = p.colorCode(colorRoleAdded, false)
 	if got != colorCyan {
 		t.Errorf("Custom Added 8-color: got %q, want %q", got, colorCyan)
 	}
 
 	// Non-custom role still uses defaults
-	got = p.ColorCode(ColorRoleRemoved, false)
-	want = DetailedColorCode(DiffRemoved, false)
+	got = p.colorCode(colorRoleRemoved, false)
+	want = colorRed
 	if got != want {
 		t.Errorf("Default Removed: got %q, want %q", got, want)
 	}
@@ -197,13 +208,13 @@ func TestCustomColorPalette_EntryPalette_Default(t *testing.T) {
 	p := DefaultCustomColorPalette()
 
 	// Default palette should return cached palettes
-	got := p.EntryPalette(DiffAdded, true)
+	got := p.entryPalette(DiffAdded, true)
 	want := entryPalette(DiffAdded, true)
 	if got != want {
 		t.Error("Default Added TrueColor should return cached palette")
 	}
 
-	got = p.EntryPalette(DiffRemoved, false)
+	got = p.entryPalette(DiffRemoved, false)
 	want = entryPalette(DiffRemoved, false)
 	if got != want {
 		t.Error("Default Removed 8-color should return cached palette")
@@ -215,8 +226,8 @@ func TestCustomColorPalette_EntryPalette_Custom(t *testing.T) {
 	p.Added = &CustomColor{R: 106, G: 163, B: 165, ANSICode: colorCyan, IsCustom: true}
 
 	// Custom TrueColor palette should be flat with bold Key
-	palette := p.EntryPalette(DiffAdded, true)
-	expectedCode := TrueColorCode(106, 163, 165)
+	palette := p.entryPalette(DiffAdded, true)
+	expectedCode := trueColorCode(106, 163, 165)
 	if palette.Scalar != expectedCode {
 		t.Errorf("Custom palette Scalar: got %q, want %q", palette.Scalar, expectedCode)
 	}
@@ -234,7 +245,7 @@ func TestCustomColorPalette_EntryPalette_Custom(t *testing.T) {
 	}
 
 	// Custom 8-color palette should be flat
-	palette = p.EntryPalette(DiffAdded, false)
+	palette = p.entryPalette(DiffAdded, false)
 	if palette.Scalar != colorCyan {
 		t.Errorf("Custom 8-color Scalar: got %q, want %q", palette.Scalar, colorCyan)
 	}
@@ -248,14 +259,14 @@ func TestCustomColorPalette_EntryPalette_CustomRemoved(t *testing.T) {
 	p.Removed = &CustomColor{R: 112, G: 45, B: 6, ANSICode: colorRed, IsCustom: true}
 
 	// Custom Removed TrueColor
-	palette := p.EntryPalette(DiffRemoved, true)
-	expectedCode := TrueColorCode(112, 45, 6)
+	palette := p.entryPalette(DiffRemoved, true)
+	expectedCode := trueColorCode(112, 45, 6)
 	if palette.Scalar != expectedCode {
 		t.Errorf("Custom Removed TrueColor Scalar: got %q, want %q", palette.Scalar, expectedCode)
 	}
 
 	// Custom Removed 8-color
-	palette = p.EntryPalette(DiffRemoved, false)
+	palette = p.entryPalette(DiffRemoved, false)
 	if palette.Scalar != colorRed {
 		t.Errorf("Custom Removed 8-color Scalar: got %q, want %q", palette.Scalar, colorRed)
 	}
@@ -264,8 +275,8 @@ func TestCustomColorPalette_EntryPalette_CustomRemoved(t *testing.T) {
 func TestCustomColorPalette_ColorForRole_Default(t *testing.T) {
 	p := DefaultCustomColorPalette()
 	// Invalid role should fall back to Modified
-	got := p.ColorCode(ColorRole(99), false)
-	want := p.ColorCode(ColorRoleModified, false)
+	got := p.colorCode(colorRole(99), false)
+	want := p.colorCode(colorRoleModified, false)
 	if got != want {
 		t.Errorf("invalid role: got %q, want %q (Modified default)", got, want)
 	}
@@ -275,7 +286,7 @@ func TestCustomColorPalette_EntryPalette_NeutralDefault(t *testing.T) {
 	p := DefaultCustomColorPalette()
 
 	// Neutral (non-added, non-removed) should use cached palettes
-	got := p.EntryPalette(DiffModified, true)
+	got := p.entryPalette(DiffModified, true)
 	want := entryPalette(DiffModified, true)
 	if got != want {
 		t.Error("Neutral TrueColor should return cached palette")
@@ -323,8 +334,8 @@ func TestCompactFormatter_CustomPalette(t *testing.T) {
 	opts := &FormatOptions{Color: true, TrueColor: true, Palette: palette}
 	out := f.Format(diffs, opts)
 
-	addedCode := TrueColorCode(106, 163, 165)
-	removedCode := TrueColorCode(112, 45, 6)
+	addedCode := trueColorCode(106, 163, 165)
+	removedCode := trueColorCode(112, 45, 6)
 
 	if !strings.Contains(out, addedCode) {
 		t.Errorf("expected custom added TrueColor code %q in output:\n%s", addedCode, out)
@@ -356,13 +367,70 @@ func TestDetailedFormatter_CustomPalette(t *testing.T) {
 	opts := &FormatOptions{Color: true, TrueColor: true, Palette: palette}
 	out := f.Format(diffs, opts)
 
-	addedCode := TrueColorCode(106, 163, 165)
-	removedCode := TrueColorCode(112, 45, 6)
+	addedCode := trueColorCode(106, 163, 165)
+	removedCode := trueColorCode(112, 45, 6)
 
 	if !strings.Contains(out, addedCode) {
 		t.Errorf("expected custom added TrueColor code %q in detailed output:\n%s", addedCode, out)
 	}
 	if !strings.Contains(out, removedCode) {
 		t.Errorf("expected custom removed TrueColor code %q in detailed output:\n%s", removedCode, out)
+	}
+}
+
+func TestCustomColorPalette_PartialNilFallback(t *testing.T) {
+	custom, err := ParseColor("#6aa3a5")
+	if err != nil {
+		t.Fatalf("ParseColor failed: %v", err)
+	}
+
+	// Partially populated palette: only Added is set, all other roles are nil.
+	p := &CustomColorPalette{Added: custom}
+
+	if got, want := p.colorCode(colorRoleAdded, true), trueColorCode(106, 163, 165); got != want {
+		t.Errorf("Added TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleRemoved, true), defaultPalette.colorCode(colorRoleRemoved, true); got != want {
+		t.Errorf("nil Removed TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleRemoved, false), colorRed; got != want {
+		t.Errorf("nil Removed 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleModified, false), colorYellow; got != want {
+		t.Errorf("nil Modified 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleContext, false), colorGray; got != want {
+		t.Errorf("nil Context 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRoleDocName, false), colorCyan; got != want {
+		t.Errorf("nil DocName 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.colorCode(colorRole(99), false), colorYellow; got != want {
+		t.Errorf("unknown role on partial palette: got %q, want %q", got, want)
+	}
+
+	// entryPalette falls back to default cached palette when Removed is nil.
+	if got, want := p.entryPalette(DiffRemoved, true), entryPalette(DiffRemoved, true); got != want {
+		t.Error("nil Removed should fall back to default cached palette")
+	}
+
+	// Empty palette falls back for Added too.
+	empty := &CustomColorPalette{}
+	if got, want := empty.entryPalette(DiffAdded, false), entryPalette(DiffAdded, false); got != want {
+		t.Error("nil Added should fall back to default cached palette")
+	}
+	if got, want := empty.colorCode(colorRoleAdded, false), colorGreen; got != want {
+		t.Errorf("nil Added 8-color: got %q, want %q", got, want)
+	}
+
+	// End-to-end formatting with partial palette must not panic.
+	diffs := []Difference{
+		{Type: DiffAdded, Path: DiffPath{"added"}, To: "new-val"},
+		{Type: DiffRemoved, Path: DiffPath{"removed"}, From: "old-val"},
+		{Type: DiffModified, Path: DiffPath{"changed"}, From: "hello world", To: "hello go"},
+	}
+	out := (&DetailedFormatter{}).Format(diffs, &FormatOptions{Color: true, TrueColor: true, Palette: p})
+	if !strings.Contains(out, trueColorCode(106, 163, 165)) {
+		t.Errorf("expected custom Added color in output:\n%s", out)
 	}
 }

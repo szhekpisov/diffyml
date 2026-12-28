@@ -127,17 +127,6 @@ func FormatterByName(name string) (Formatter, error) {
 // This was previously named HumanFormatter - preserved for backward compatibility with the compact output style.
 type CompactFormatter struct{}
 
-// FormatSingle renders a single difference in compact format.
-func (f *CompactFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	if opts == nil {
-		opts = DefaultFormatOptions()
-	}
-
-	var sb strings.Builder
-	f.formatDiff(&sb, diff, opts)
-	return sb.String()
-}
-
 // Format renders differences in compact single-line-per-change format.
 func (f *CompactFormatter) Format(diffs []Difference, opts *FormatOptions) string {
 	if opts == nil {
@@ -164,7 +153,7 @@ func (f *CompactFormatter) Format(diffs []Difference, opts *FormatOptions) strin
 
 func (f *CompactFormatter) formatHeader(sb *strings.Builder, diffs []Difference, opts *FormatOptions) {
 	p := resolvedPalette(opts)
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleModified, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleModified, opts.TrueColor)))
 	// Inverse mode (Options.Unchanged) only ever emits DiffUnchanged entries;
 	// use distinct wording. Normal mode keeps the original header byte-for-byte.
 	if opts.Unchanged {
@@ -205,19 +194,19 @@ func (f *CompactFormatter) formatDiff(sb *strings.Builder, diff Difference, opts
 	switch diff.Type {
 	case DiffAdded:
 		indicator = "+"
-		colorCode = p.ColorCode(ColorRoleAdded, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleAdded, opts.TrueColor)
 	case DiffRemoved:
 		indicator = "-"
-		colorCode = p.ColorCode(ColorRoleRemoved, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleRemoved, opts.TrueColor)
 	case DiffModified:
 		indicator = "±"
-		colorCode = p.ColorCode(ColorRoleModified, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleModified, opts.TrueColor)
 	case DiffOrderChanged:
 		indicator = "⇆"
-		colorCode = p.ColorCode(ColorRoleModified, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleModified, opts.TrueColor)
 	case DiffUnchanged:
 		indicator = "="
-		colorCode = p.ColorCode(ColorRoleContext, opts.TrueColor)
+		colorCode = p.colorCode(colorRoleContext, opts.TrueColor)
 	}
 
 	// Apply color for the indicator
@@ -231,7 +220,7 @@ func (f *CompactFormatter) formatDiff(sb *strings.Builder, diff Difference, opts
 
 	if diff.DocumentName != "" {
 		sb.WriteString(" ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleDocName, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleDocName, opts.TrueColor)))
 		fmt.Fprintf(sb, "(%s)", diff.DocumentName)
 		sb.WriteString(colorEnd(opts))
 	}
@@ -254,13 +243,13 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 	case DiffAdded:
 		toStr := formatValue(diff.To)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleAdded, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleAdded, opts.TrueColor)))
 		sb.WriteString(toStr)
 		sb.WriteString(colorEnd(opts))
 	case DiffRemoved:
 		fromStr := formatValue(diff.From)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleRemoved, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleRemoved, opts.TrueColor)))
 		sb.WriteString(fromStr)
 		sb.WriteString(colorEnd(opts))
 	case DiffOrderChanged:
@@ -268,7 +257,7 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 	case DiffUnchanged:
 		toStr := formatValue(diff.To)
 		sb.WriteString(" : ")
-		sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleContext, opts.TrueColor)))
+		sb.WriteString(colorStart(opts, p.colorCode(colorRoleContext, opts.TrueColor)))
 		sb.WriteString(toStr)
 		sb.WriteString(colorEnd(opts))
 	}
@@ -279,19 +268,19 @@ func (f *CompactFormatter) formatValuesInline(sb *strings.Builder, diff Differen
 func (f *CompactFormatter) writeCompactValueChange(sb *strings.Builder, from, to string, p *CustomColorPalette, opts *FormatOptions) {
 	if opts.Color {
 		if fromSegs, toSegs := computeInlineDiff(from, to); fromSegs != nil {
-			renderInlineSegments(sb, fromSegs, p.ColorCode(ColorRoleRemoved, opts.TrueColor), dimColorCode(ColorRoleRemoved, opts), opts)
+			renderInlineSegments(sb, fromSegs, p.colorCode(colorRoleRemoved, opts.TrueColor), dimColorCode(colorRoleRemoved, opts), opts)
 			sb.WriteString(colorEnd(opts))
 			sb.WriteString(" → ")
-			renderInlineSegments(sb, toSegs, p.ColorCode(ColorRoleAdded, opts.TrueColor), dimColorCode(ColorRoleAdded, opts), opts)
+			renderInlineSegments(sb, toSegs, p.colorCode(colorRoleAdded, opts.TrueColor), dimColorCode(colorRoleAdded, opts), opts)
 			sb.WriteString(colorEnd(opts))
 			return
 		}
 	}
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleRemoved, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleRemoved, opts.TrueColor)))
 	sb.WriteString(from)
 	sb.WriteString(colorEnd(opts))
 	sb.WriteString(" → ")
-	sb.WriteString(colorStart(opts, p.ColorCode(ColorRoleAdded, opts.TrueColor)))
+	sb.WriteString(colorStart(opts, p.colorCode(colorRoleAdded, opts.TrueColor)))
 	sb.WriteString(to)
 	sb.WriteString(colorEnd(opts))
 }
@@ -317,22 +306,6 @@ func formatValue(val any) string {
 
 // BriefFormatter renders a concise summary of changes.
 type BriefFormatter struct{}
-
-// FormatSingle renders a single difference as a brief line.
-func (f *BriefFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	switch diff.Type {
-	case DiffAdded:
-		return fmt.Sprintf("+ %s\n", diff.Path)
-	case DiffRemoved:
-		return fmt.Sprintf("- %s\n", diff.Path)
-	case DiffModified:
-		return fmt.Sprintf("± %s\n", diff.Path)
-	case DiffUnchanged:
-		return fmt.Sprintf("= %s\n", diff.Path)
-	default: // DiffOrderChanged
-		return fmt.Sprintf("⇆ %s\n", diff.Path)
-	}
-}
 
 // Format renders a brief summary of differences.
 func (f *BriefFormatter) Format(diffs []Difference, opts *FormatOptions) string {
@@ -421,14 +394,6 @@ func diffDescription(diff Difference) string {
 // gitHubAnnotationLimit is the maximum number of annotations per command type
 // per step, as enforced by GitHub Actions.
 const gitHubAnnotationLimit = 10
-
-// FormatSingle renders a single difference in GitHub Actions format.
-func (f *GitHubFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	cmd, title := gitHubCommand(diff.Type)
-	var sb strings.Builder
-	gitHubWriteCommand(&sb, cmd, title, githubDiffDescription(diff, opts), "")
-	return sb.String()
-}
 
 // Format renders differences in GitHub Actions format.
 // When opts.FilePath is non-empty: ::<cmd> file=<path>,title=<title>::<message>
@@ -638,12 +603,6 @@ func formatGitLabIssues(issues []gitLabIssue) string {
 	return sb.String()
 }
 
-// FormatSingle renders a single difference in GitLab CI JSON format (without array wrapper).
-func (f *GitLabFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	desc := diffDescription(diff)
-	return newGitLabIssue(diff, desc, "", desc, diff.Path.String()).formatJSON() + "\n"
-}
-
 // Format renders differences in GitLab CI format.
 func (f *GitLabFormatter) Format(diffs []Difference, opts *FormatOptions) string {
 	if opts == nil {
@@ -769,19 +728,6 @@ func buildJSONDiff(diff Difference, opts *FormatOptions) jsonDiff {
 	}
 }
 
-// FormatSingle renders a single difference as a JSON object (without array wrapper).
-func (f *JSONFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	if opts == nil {
-		opts = DefaultFormatOptions()
-	}
-	d := buildJSONDiff(diff, opts)
-	out, err := json.Marshal(d)
-	if err != nil {
-		return "{}\n"
-	}
-	return string(out) + "\n"
-}
-
 // jsonMarshalIndent marshals v as indented JSON, returning "[]" on error.
 func jsonMarshalIndent(v any) string {
 	out, err := json.MarshalIndent(v, "", "  ")
@@ -872,16 +818,10 @@ func rfc6902OpName(dt DiffType) string {
 }
 
 // buildJSONPatchPath builds an RFC 6901 JSON Pointer path for a difference.
-// Multi-document diffs get the document index prepended as the first segment.
+// Multi-document diffs get the document index prepended as the first segment
+// via DiffPath.JSONPointerString, which strips [N] brackets to bare N.
 func buildJSONPatchPath(diff Difference) string {
-	path := diff.Path
-
-	// Prepend document index for multi-document YAML
-	if idx, rest, ok := path.DocIndexPrefix(); ok {
-		return "/" + strconv.Itoa(idx) + rest.JSONPointerString()
-	}
-
-	return path.JSONPointerString()
+	return diff.Path.JSONPointerString()
 }
 
 // expandMapKeyDiff converts a parent-path map-key diff into a child-path diff.
@@ -894,13 +834,13 @@ func expandMapKeyDiff(diff Difference) Difference {
 	case DiffRemoved:
 		if om, ok := diff.From.(*OrderedMap); ok && len(om.Keys) == 1 {
 			key := om.Keys[0]
-			diff.Path = diff.Path.Append(key)
+			diff.Path = diff.Path.append(key)
 			diff.From = om.Values[key]
 		}
 	case DiffAdded:
 		if om, ok := diff.To.(*OrderedMap); ok && len(om.Keys) == 1 {
 			key := om.Keys[0]
-			diff.Path = diff.Path.Append(key)
+			diff.Path = diff.Path.append(key)
 			diff.To = om.Values[key]
 		}
 	}
@@ -945,7 +885,7 @@ func buildJSONPatchOp(diff Difference) any {
 }
 
 const (
-	patchPhaseDefault     = iota // replace & map-key ops (run on original indices)
+	_                     = iota // replace & map-key ops (phase 0, default zero value)
 	patchPhaseArrayRemove        // array-element removals (run descending by depth & index)
 	patchPhaseArrayAdd           // array-element additions (run after removals)
 )
@@ -970,13 +910,13 @@ func buildJSONPatchOps(diffs []Difference) []any {
 		}
 		resolved := resolvedPatchDiff(diff)
 		entry := orderedPatchOp{op: op}
-		if !resolved.Path.IsBareDocIndex() {
-			last := resolved.Path.Last()
-			if diff.Type == DiffRemoved && resolved.Path.HasNumericLast() {
+		if !resolved.Path.isBareDocIndex() {
+			last := resolved.Path.last()
+			if diff.Type == DiffRemoved && resolved.Path.hasNumericLast() {
 				entry.phase = patchPhaseArrayRemove
 				entry.depth = len(resolved.Path)
 				entry.arrayIdx, _ = strconv.Atoi(last)
-			} else if diff.Type == DiffAdded && (last == "-" || resolved.Path.HasNumericLast()) {
+			} else if diff.Type == DiffAdded && (last == "-" || resolved.Path.hasNumericLast()) {
 				entry.phase = patchPhaseArrayAdd
 			}
 		}

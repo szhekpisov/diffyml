@@ -52,7 +52,7 @@ func (f *DetailedFormatter) Format(diffs []Difference, opts *FormatOptions) stri
 
 // formatHeader renders a summary header line.
 func (f *DetailedFormatter) formatHeader(sb *strings.Builder, diffs []Difference, opts *FormatOptions) {
-	sb.WriteString(colorStart(opts, f.color(ColorRoleModified, opts)))
+	sb.WriteString(colorStart(opts, f.color(colorRoleModified, opts)))
 	// Inverse mode (Options.Unchanged) emits only DiffUnchanged entries; use
 	// distinct wording. Normal mode is unaffected.
 	if opts.Unchanged {
@@ -108,14 +108,14 @@ func pathString(path DiffPath, goPatch bool) string {
 
 // formatPathHeading renders the path line for a group of diffs.
 func (f *DetailedFormatter) formatPathHeading(sb *strings.Builder, path DiffPath, docName string, isMultiDoc bool, opts *FormatOptions) {
-	if path.IsEmpty() {
+	if path.isEmpty() {
 		if opts.UseGoPatchStyle {
 			f.writeBold(sb, "/", opts)
 		} else {
 			f.writeBold(sb, "(root level)", opts)
 		}
-	} else if path.IsBareDocIndex() {
-		idx, _ := path.DocIndex()
+	} else if path.isBareDocIndex() {
+		idx, _ := path.docIndex()
 		if isMultiDoc {
 			f.writeBold(sb, "(root level)", opts)
 			f.writeDocLabel(sb, documentLabel(idx, docName), opts)
@@ -125,7 +125,7 @@ func (f *DetailedFormatter) formatPathHeading(sb *strings.Builder, path DiffPath
 				f.writeDocLabel(sb, docName, opts)
 			}
 		}
-	} else if idx, rest, ok := path.DocIndexPrefix(); ok {
+	} else if idx, rest, ok := path.docIndexPrefix(); ok {
 		f.writeBold(sb, pathString(rest, opts.UseGoPatchStyle), opts)
 		f.writeDocLabel(sb, documentLabel(idx, docName), opts)
 	} else {
@@ -147,7 +147,7 @@ func (f *DetailedFormatter) writeBold(sb *strings.Builder, text string, opts *Fo
 // writeDocLabel writes a document label suffix in light steel blue.
 func (f *DetailedFormatter) writeDocLabel(sb *strings.Builder, label string, opts *FormatOptions) {
 	sb.WriteString("  ")
-	sb.WriteString(colorStart(opts, f.color(ColorRoleDocName, opts)))
+	sb.WriteString(colorStart(opts, f.color(colorRoleDocName, opts)))
 	fmt.Fprintf(sb, "(%s)", label)
 	sb.WriteString(colorEnd(opts))
 }
@@ -194,8 +194,8 @@ func (f *DetailedFormatter) formatEntryBatch(sb *strings.Builder, diffs []Differ
 
 	// Detect document-level diffs (empty single-document root or bare "[N]").
 	// All diffs in a batch share the same path structure; checking the first is sufficient.
-	isDocLevel := diffs[0].Path.IsBareDocIndex() ||
-		(diffs[0].Type == DiffUnchanged && diffs[0].Path.IsEmpty())
+	isDocLevel := diffs[0].Path.isBareDocIndex() ||
+		(diffs[0].Type == DiffUnchanged && diffs[0].Path.isEmpty())
 
 	isListEntry := isListEntryDiff(diffs[0])
 	entryType := "map"
@@ -219,7 +219,7 @@ func (f *DetailedFormatter) formatEntryBatch(sb *strings.Builder, diffs []Differ
 	}
 
 	sb.WriteString("  ")
-	sb.WriteString(colorStart(opts, f.color(ColorRoleModified, opts)))
+	sb.WriteString(colorStart(opts, f.color(colorRoleModified, opts)))
 	fmt.Fprintf(sb, "%s %s %s %s:", symbol, countStr, noun, action)
 	sb.WriteString(colorEnd(opts))
 	sb.WriteString("\n")
@@ -247,12 +247,12 @@ func (f *DetailedFormatter) formatChangeDescriptor(sb *strings.Builder, diff Dif
 	case DiffModified:
 		f.formatModified(sb, diff, opts)
 	case DiffOrderChanged:
-		f.writeDescriptorLine(sb, "  ⇆ order changed", ColorRoleModified, opts)
+		f.writeDescriptorLine(sb, "  ⇆ order changed", colorRoleModified, opts)
 		if diff.From != nil {
-			f.writeColoredLine(sb, fmt.Sprintf("    - %s", formatCommaSeparated(diff.From)), f.color(ColorRoleRemoved, opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    - %s", formatCommaSeparated(diff.From)), f.color(colorRoleRemoved, opts), opts)
 		}
 		if diff.To != nil {
-			f.writeColoredLine(sb, fmt.Sprintf("    + %s", formatCommaSeparated(diff.To)), f.color(ColorRoleAdded, opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    + %s", formatCommaSeparated(diff.To)), f.color(colorRoleAdded, opts), opts)
 		}
 		sb.WriteString("\n")
 	}
@@ -268,12 +268,12 @@ func (f *DetailedFormatter) formatModified(sb *strings.Builder, diff Difference,
 		if opts.Color {
 			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s%s%s to %s%s%s",
 				styleItalic, fromType, styleItalicOff,
-				styleItalic, toType, styleItalicOff), ColorRoleModified, opts)
+				styleItalic, toType, styleItalicOff), colorRoleModified, opts)
 		} else {
-			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s to %s", fromType, toType), ColorRoleModified, opts)
+			f.writeDescriptorLine(sb, fmt.Sprintf("  ± type change from %s to %s", fromType, toType), colorRoleModified, opts)
 		}
-		f.writeTypeChangeValue(sb, diff.From, "-", f.color(ColorRoleRemoved, opts), opts)
-		f.writeTypeChangeValue(sb, diff.To, "+", f.color(ColorRoleAdded, opts), opts)
+		f.writeTypeChangeValue(sb, diff.From, "-", f.color(colorRoleRemoved, opts), opts)
+		f.writeTypeChangeValue(sb, diff.To, "+", f.color(colorRoleAdded, opts), opts)
 		sb.WriteString("\n")
 		return
 	}
@@ -297,9 +297,9 @@ func (f *DetailedFormatter) formatModified(sb *strings.Builder, diff Difference,
 
 		// Whitespace-only change detection (single-line strings only)
 		if isWhitespaceOnlyChange(fromStr, toStr) {
-			f.writeDescriptorLine(sb, "  ± whitespace only change", ColorRoleModified, opts)
-			f.writeColoredLine(sb, fmt.Sprintf("    - %s", visualizeWhitespace(fromStr)), f.color(ColorRoleRemoved, opts), opts)
-			f.writeColoredLine(sb, fmt.Sprintf("    + %s", visualizeWhitespace(toStr)), f.color(ColorRoleAdded, opts), opts)
+			f.writeDescriptorLine(sb, "  ± whitespace only change", colorRoleModified, opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    - %s", visualizeWhitespace(fromStr)), f.color(colorRoleRemoved, opts), opts)
+			f.writeColoredLine(sb, fmt.Sprintf("    + %s", visualizeWhitespace(toStr)), f.color(colorRoleAdded, opts), opts)
 			sb.WriteString("\n")
 			return
 		}
@@ -330,17 +330,17 @@ func (f *DetailedFormatter) detectMultiDoc(diffs []Difference) bool {
 // when color is enabled and the values are similar enough, otherwise falls back
 // to plain colored lines.
 func (f *DetailedFormatter) writeValueChange(sb *strings.Builder, from, to string, opts *FormatOptions) {
-	f.writeDescriptorLine(sb, "  ± value change", ColorRoleModified, opts)
+	f.writeDescriptorLine(sb, "  ± value change", colorRoleModified, opts)
 	if opts.Color {
 		if fromSegs, toSegs := computeInlineDiff(from, to); fromSegs != nil {
-			f.writeInlineDiffLine(sb, "    - ", fromSegs, ColorRoleRemoved, opts)
-			f.writeInlineDiffLine(sb, "    + ", toSegs, ColorRoleAdded, opts)
+			f.writeInlineDiffLine(sb, "    - ", fromSegs, colorRoleRemoved, opts)
+			f.writeInlineDiffLine(sb, "    + ", toSegs, colorRoleAdded, opts)
 			sb.WriteString("\n")
 			return
 		}
 	}
-	f.writeColoredLine(sb, fmt.Sprintf("    - %s", from), f.color(ColorRoleRemoved, opts), opts)
-	f.writeColoredLine(sb, fmt.Sprintf("    + %s", to), f.color(ColorRoleAdded, opts), opts)
+	f.writeColoredLine(sb, fmt.Sprintf("    - %s", from), f.color(colorRoleRemoved, opts), opts)
+	f.writeColoredLine(sb, fmt.Sprintf("    + %s", to), f.color(colorRoleAdded, opts), opts)
 	sb.WriteString("\n")
 }
 
@@ -365,14 +365,14 @@ func (f *DetailedFormatter) writeKeyValueLine(sb *strings.Builder, keyText strin
 }
 
 // writeDescriptorLine writes a descriptor line colored with the given role.
-func (f *DetailedFormatter) writeDescriptorLine(sb *strings.Builder, text string, role ColorRole, opts *FormatOptions) {
+func (f *DetailedFormatter) writeDescriptorLine(sb *strings.Builder, text string, role colorRole, opts *FormatOptions) {
 	f.writeColoredLine(sb, text, f.color(role, opts), opts)
 }
 
 // writeInlineDiffLine writes a prefixed line with inline diff highlighting.
 // Changed segments are rendered in bold with the base color; unchanged segments
 // use a dimmed color for visual contrast.
-func (f *DetailedFormatter) writeInlineDiffLine(sb *strings.Builder, prefix string, segments []inlineSegment, role ColorRole, opts *FormatOptions) {
+func (f *DetailedFormatter) writeInlineDiffLine(sb *strings.Builder, prefix string, segments []inlineSegment, role colorRole, opts *FormatOptions) {
 	baseColor := f.color(role, opts)
 	dim := dimColorCode(role, opts)
 	sb.WriteString(colorStart(opts, dim))
@@ -382,8 +382,8 @@ func (f *DetailedFormatter) writeInlineDiffLine(sb *strings.Builder, prefix stri
 	sb.WriteString("\n")
 }
 
-func (f *DetailedFormatter) color(role ColorRole, opts *FormatOptions) string {
-	return resolvedPalette(opts).ColorCode(role, opts.TrueColor)
+func (f *DetailedFormatter) color(role colorRole, opts *FormatOptions) string {
+	return resolvedPalette(opts).colorCode(role, opts.TrueColor)
 }
 
 // --- Pure utility helpers used across the detailed formatter ---

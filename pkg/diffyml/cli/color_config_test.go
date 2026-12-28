@@ -16,7 +16,7 @@ func TestLoadColorPalette_NilConfig(t *testing.T) {
 }
 
 func TestLoadColorPalette_EmptyColors(t *testing.T) {
-	fc := &FileConfig{Colors: &ColorOverrides{}}
+	fc := &fileConfig{Colors: &colorOverrides{}}
 	palette, err := loadColorPalette(fc)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -29,8 +29,8 @@ func TestLoadColorPalette_EmptyColors(t *testing.T) {
 func TestLoadColorPalette_ConfigFile(t *testing.T) {
 	added := "#6aa3a5"
 	removed := "#cd0000"
-	fc := &FileConfig{
-		Colors: &ColorOverrides{
+	fc := &fileConfig{
+		Colors: &colorOverrides{
 			Added:   &added,
 			Removed: &removed,
 		},
@@ -63,8 +63,8 @@ func TestLoadColorPalette_ConfigFile(t *testing.T) {
 
 func TestLoadColorPalette_EnvVarOverridesConfig(t *testing.T) {
 	cfgAdded := "#000000"
-	fc := &FileConfig{
-		Colors: &ColorOverrides{
+	fc := &fileConfig{
+		Colors: &colorOverrides{
 			Added: &cfgAdded,
 		},
 	}
@@ -140,8 +140,8 @@ func TestLoadColorPalette_AllConfigFile(t *testing.T) {
 	modified := "#ffff11"
 	context := "#888888"
 	docName := "#00cdcd"
-	fc := &FileConfig{
-		Colors: &ColorOverrides{
+	fc := &fileConfig{
+		Colors: &colorOverrides{
 			Added:    &added,
 			Removed:  &removed,
 			Modified: &modified,
@@ -191,8 +191,8 @@ func TestLoadColorPalette_AllConfigFile(t *testing.T) {
 
 func TestLoadColorPalette_InvalidColor(t *testing.T) {
 	invalid := "notacolor"
-	fc := &FileConfig{
-		Colors: &ColorOverrides{
+	fc := &fileConfig{
+		Colors: &colorOverrides{
 			Added: &invalid,
 		},
 	}
@@ -207,7 +207,7 @@ func TestLoadColorPalette_InvalidRemainingColorFields(t *testing.T) {
 	for _, field := range []string{"removed", "context", "doc-name"} {
 		t.Run(field, func(t *testing.T) {
 			invalid := "notacolor"
-			colors := &ColorOverrides{}
+			colors := &colorOverrides{}
 			switch field {
 			case "removed":
 				colors.Removed = &invalid
@@ -217,7 +217,7 @@ func TestLoadColorPalette_InvalidRemainingColorFields(t *testing.T) {
 				colors.DocName = &invalid
 			}
 
-			_, err := loadColorPalette(&FileConfig{Colors: colors})
+			_, err := loadColorPalette(&fileConfig{Colors: colors})
 			if err == nil {
 				t.Fatalf("expected error for invalid %s color", field)
 			}

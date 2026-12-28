@@ -33,24 +33,6 @@ func (m *mockHTTPDoer) Do(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-// --- ExitResult.String(): nil error and unknown exit code ---
-
-func TestExitResult_String_ErrorNilErr(t *testing.T) {
-	result := NewExitResult(ExitCodeError, nil)
-	got := result.String()
-	if !strings.Contains(got, "unknown error") {
-		t.Errorf("expected 'unknown error', got %q", got)
-	}
-}
-
-func TestExitResult_String_UnknownCode(t *testing.T) {
-	result := NewExitResult(99, nil)
-	got := result.String()
-	if !strings.Contains(got, "unknown exit code") || !strings.Contains(got, "99") {
-		t.Errorf("expected 'unknown exit code: 99', got %q", got)
-	}
-}
-
 // --- runDirectory: real filesystem paths ---
 
 func TestRunDirectory_RealFilesystem(t *testing.T) {
@@ -117,7 +99,7 @@ func TestRunDirectory_TrueColorMode(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"test.yaml": {[]byte("key: old"), []byte("key: new")},
 		},
 	}
@@ -153,10 +135,10 @@ func TestRunDirectory_SummaryNotCalledWhenNoDiffs(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"same.yaml": {[]byte("key: same"), []byte("key: same")},
 		},
-		SummaryAPIURL: server.URL,
+		summaryAPIURL: server.URL,
 	}
 
 	_ = runDirectory(cfg, rc, "", "")
@@ -187,9 +169,9 @@ func TestRun_BriefSummary_DefersOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FromContent = []byte("key: old")
-	rc.ToContent = []byte("key: new")
-	rc.SummaryAPIURL = server.URL
+	rc.fromContent = []byte("key: old")
+	rc.toContent = []byte("key: new")
+	rc.summaryAPIURL = server.URL
 
 	result := Run(cfg, rc)
 	output := stdout.String()
@@ -248,13 +230,13 @@ func TestSummarize_ServerError502(t *testing.T) {
 		statusCode: 502,
 		body:       `{"type":"error","error":{"type":"api_error","message":"bad gateway"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for 502")
 	}
@@ -358,8 +340,8 @@ func TestRun_InvalidOutputFormat_SetupError(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("key: old"),
-		ToContent:   []byte("key: new"),
+		fromContent: []byte("key: old"),
+		toContent:   []byte("key: new"),
 	}
 	result := Run(cfg, rc)
 	if result.Code != ExitCodeError {
@@ -482,7 +464,7 @@ func TestRunDirectory_SetupFormattingError(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"test.yaml": {[]byte("key: old"), []byte("key: new")},
 		},
 	}
@@ -506,7 +488,7 @@ func TestEmitDirectorySummary_StructuredError(t *testing.T) {
 	cfg := NewCLIConfig()
 	cfg.Output = "github"
 	var stdout, stderr strings.Builder
-	rc := &RunConfig{Stdout: &stdout, Stderr: &stderr, SummaryAPIURL: server.URL}
+	rc := &RunConfig{Stdout: &stdout, Stderr: &stderr, summaryAPIURL: server.URL}
 	formatOpts := &diffyml.FormatOptions{}
 	formatter, _ := diffyml.FormatterByName("github")
 
@@ -528,13 +510,13 @@ func TestSummarize_InvalidResponseBody(t *testing.T) {
 		statusCode: 200,
 		body:       "not json at all",
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for non-JSON response body")
 	}
@@ -547,7 +529,7 @@ func TestSummarize_InvalidResponseBody(t *testing.T) {
 
 func TestSummarize_InvalidURL(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
-	s := NewSummarizer("test-model")
+	s := newSummarizer("test-model")
 	// URL with control character causes http.NewRequestWithContext to fail
 	s.apiURL = "http://\x00invalid"
 
@@ -555,7 +537,7 @@ func TestSummarize_InvalidURL(t *testing.T) {
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
 	}
 
-	_, err := s.Summarize(t.Context(), groups)
+	_, err := s.summarize(t.Context(), groups)
 	if err == nil {
 		t.Fatal("expected error for invalid URL")
 	}
@@ -596,8 +578,8 @@ func TestRun_NeatExplain(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("metadata:\n  uid: aaa\nspec:\n  replicas: 1\n"),
-		ToContent:   []byte("metadata:\n  uid: bbb\nspec:\n  replicas: 2\n"),
+		fromContent: []byte("metadata:\n  uid: aaa\nspec:\n  replicas: 1\n"),
+		toContent:   []byte("metadata:\n  uid: bbb\nspec:\n  replicas: 2\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -620,7 +602,7 @@ func TestRunDirectory_NeatExplain(t *testing.T) {
 	rc := &RunConfig{
 		Stdout: &stdout,
 		Stderr: &stderr,
-		FilePairs: map[string][2][]byte{
+		filePairs: map[string][2][]byte{
 			"a.yaml": {
 				[]byte("metadata:\n  uid: a1\nspec:\n  replicas: 1\n"),
 				[]byte("metadata:\n  uid: a2\nspec:\n  replicas: 2\n"),
@@ -638,5 +620,31 @@ func TestRunDirectory_NeatExplain(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "neat: filtered 2 diffs across 1 patterns") {
 		t.Errorf("expected aggregated neat-explain output on stderr, got: %q", stderr.String())
+	}
+}
+
+func TestParseArgs_InvalidColorPalette(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DIFFYML_COLOR_ADDED", "not-a-color")
+
+	cfg := NewCLIConfig()
+	err := cfg.ParseArgs([]string{"a.yaml", "b.yaml"})
+	if err == nil {
+		t.Fatal("expected error for invalid DIFFYML_COLOR_ADDED")
+	}
+}
+
+func TestFindConfigFile_StatError(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Symlink(".diffyml.yml", ".diffyml.yml"); err != nil {
+		t.Fatalf("failed to create circular symlink: %v", err)
+	}
+
+	_, err := findConfigFile("")
+	if err == nil {
+		t.Fatal("expected stat error for circular .diffyml.yml symlink")
+	}
+	if os.IsNotExist(err) {
+		t.Fatalf("expected non-NotExist stat error, got: %v", err)
 	}
 }

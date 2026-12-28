@@ -10,14 +10,14 @@ import (
 
 func TestShouldUseTrueColor_Requested(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, true)
-	if !cfg.ShouldUseTrueColor() {
+	if !cfg.shouldUseTrueColor() {
 		t.Error("ShouldUseTrueColor() should return true when trueColor is requested")
 	}
 }
 
 func TestShouldUseTrueColor_NotRequested(t *testing.T) {
 	cfg := NewColorConfig(ColorModeAlways, false)
-	if cfg.ShouldUseTrueColor() {
+	if cfg.shouldUseTrueColor() {
 		t.Error("ShouldUseTrueColor() should return false when trueColor is not requested")
 	}
 }
@@ -46,8 +46,8 @@ func TestIsTerminal_WithCharDevice(t *testing.T) {
 		return fakeFileInfo{mode: os.ModeCharDevice}, nil
 	}
 
-	if !IsTerminal(0) {
-		t.Error("IsTerminal should return true when stdout is a character device")
+	if !isTerminal() {
+		t.Error("isTerminal should return true when stdout is a character device")
 	}
 }
 
@@ -61,8 +61,8 @@ func TestIsTerminal_StatError(t *testing.T) {
 		return nil, os.ErrPermission
 	}
 
-	if IsTerminal(0) {
-		t.Error("IsTerminal should return false when Stat() returns an error")
+	if isTerminal() {
+		t.Error("isTerminal should return false when Stat() returns an error")
 	}
 }
 
@@ -75,17 +75,16 @@ func TestIsTerminal_Pipe(t *testing.T) {
 	defer func() { _ = r.Close() }()
 	defer func() { _ = w.Close() }()
 
-	// Note: IsTerminal actually checks os.Stdout, not the fd parameter.
-	// This test just ensures it doesn't panic.
-	_ = IsTerminal(r.Fd())
+	// Ensure isTerminal doesn't panic on stdout.
+	_ = isTerminal()
 }
 
 func TestResolveColorMode_DefaultBranch(t *testing.T) {
 	// Exercise the default case with an invalid ColorMode value.
-	if ResolveColorMode(ColorMode(99), true) != true {
+	if resolveColorMode(ColorMode(99), true) != true {
 		t.Error("default branch should fall back to isTerminal value")
 	}
-	if ResolveColorMode(ColorMode(99), false) != false {
+	if resolveColorMode(ColorMode(99), false) != false {
 		t.Error("default branch should fall back to isTerminal value")
 	}
 }
@@ -100,7 +99,7 @@ func TestDetectTerminal(t *testing.T) {
 
 	cfg := NewColorConfig(ColorModeAuto, false)
 	cfg.DetectTerminal()
-	if !cfg.ShouldUseColor() {
+	if !cfg.shouldUseColor() {
 		t.Error("after DetectTerminal with char device, ShouldUseColor should be true")
 	}
 }
@@ -147,41 +146,34 @@ func TestIsTerminal_NonCharDevice(t *testing.T) {
 		return fakeFileInfo{mode: os.ModeNamedPipe}, nil
 	}
 
-	if IsTerminal(0) {
-		t.Error("IsTerminal should return false for a non-char-device (named pipe)")
+	if isTerminal() {
+		t.Error("isTerminal should return false for a non-char-device (named pipe)")
 	}
 }
 
 func TestTrueColorCode_ClampsBlueAbove255(t *testing.T) {
-	// Pins the `b = clamp(b, 0, 255)` assignment in TrueColorCode at color.go:156.
+	// Pins the `b = clamp(b, 0, 255)` assignment in TrueColorCode.
 	// Without clamping, the formatted string would contain "300" for b.
-	got := TrueColorCode(0, 0, 300)
-	want := TrueColorCode(0, 0, 255)
+	got := trueColorCode(0, 0, 300)
+	want := trueColorCode(0, 0, 255)
 	if got != want {
 		t.Errorf("TrueColorCode blue=300 must clamp to 255: got %q want %q", got, want)
 	}
 }
 
-func TestDetailedColorCode_UnknownType(t *testing.T) {
-	// Exercise the fallback return "" for an unknown diff type in 8-color mode.
-	code := DetailedColorCode(DiffType(99), false)
-	if code != "" {
-		t.Errorf("expected empty string for unknown diff type, got %q", code)
+func TestColorResetConstant(t *testing.T) {
+	if colorReset != "\033[0m" {
+		t.Errorf("expected ANSI reset code, got %q", colorReset)
 	}
 }
 
-func TestColorReset(t *testing.T) {
-	if ColorReset() != "\033[0m" {
-		t.Errorf("expected ANSI reset code, got %q", ColorReset())
-	}
-}
-
-func TestDocNameColorCode(t *testing.T) {
-	tc := DocNameColorCode(true)
-	if tc != TrueColorCode(DetailedDocNameR, DetailedDocNameG, DetailedDocNameB) {
+func TestDefaultPalette_DocNameColorCode(t *testing.T) {
+	p := DefaultCustomColorPalette()
+	tc := p.colorCode(colorRoleDocName, true)
+	if tc != trueColorCode(detailedDocNameR, detailedDocNameG, detailedDocNameB) {
 		t.Errorf("true color mismatch: got %q", tc)
 	}
-	fc := DocNameColorCode(false)
+	fc := p.colorCode(colorRoleDocName, false)
 	if fc != "\033[36m" {
 		t.Errorf("8-color fallback mismatch: got %q", fc)
 	}
@@ -225,5 +217,77 @@ func TestEntryPalette_NeutralFallback(t *testing.T) {
 	p = entryPalette(DiffOrderChanged, false)
 	if p != cachedFlatNeutral {
 		t.Errorf("expected neutral flat palette for DiffOrderChanged, got: %+v", p)
+	}
+}
+
+func TestDetailedColorConstants_ExactRGB(t *testing.T) {
+	p := DefaultCustomColorPalette()
+	tests := []struct {
+		name string
+		role colorRole
+		want string
+	}{
+		{"modified", colorRoleModified, "\033[38;2;199;196;63m"},
+		{"removed", colorRoleRemoved, "\033[38;2;185;49;27m"},
+		{"added", colorRoleAdded, "\033[38;2;88;191;56m"},
+		{"context", colorRoleContext, "\033[38;2;105;105;105m"},
+		{"docName", colorRoleDocName, "\033[38;2;176;196;222m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := p.colorCode(tt.role, true); got != tt.want {
+				t.Errorf("colorCode(%v, true) = %q, want %q", tt.role, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEntryPalette_TrueColorExactCodes(t *testing.T) {
+	tests := []struct {
+		name     string
+		diffType DiffType
+		want     yamlColorPalette
+	}{
+		{
+			name:     "added",
+			diffType: DiffAdded,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;50;170;100m",
+				Scalar:         "\033[38;2;130;230;100m",
+				MultilineText:  "\033[38;2;140;200;95m",
+				Null:           "\033[38;2;100;155;115m",
+				EmptyStructure: "\033[38;2;80;135;95m",
+			},
+		},
+		{
+			name:     "removed",
+			diffType: DiffRemoved,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;210;80;70m",
+				Scalar:         "\033[38;2;245;140;110m",
+				MultilineText:  "\033[38;2;230;155;120m",
+				Null:           "\033[38;2;195;140;130m",
+				EmptyStructure: "\033[38;2;170;120;110m",
+			},
+		},
+		{
+			name:     "neutral",
+			diffType: DiffUnchanged,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;200;200;200m",
+				Scalar:         "\033[38;2;220;220;220m",
+				MultilineText:  "\033[38;2;210;210;210m",
+				Null:           "\033[38;2;180;180;180m",
+				EmptyStructure: "\033[38;2;170;170;170m",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := entryPalette(tt.diffType, true)
+			if *got != tt.want {
+				t.Errorf("entryPalette(%v, true) =\n  %+v\nwant:\n  %+v", tt.diffType, *got, tt.want)
+			}
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package diffyml
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -30,45 +31,45 @@ func (p DiffPath) String() string {
 	return sb.String()
 }
 
-// Append returns a new DiffPath with the given key appended.
-func (p DiffPath) Append(key string) DiffPath {
-	return append(p[:len(p):len(p)], key)
+// append returns a new DiffPath with the given key appended.
+func (p DiffPath) append(key string) DiffPath {
+	return append(slices.Clip(p), key)
 }
 
-// Last returns the last segment, or "" if the path is empty.
-func (p DiffPath) Last() string {
+// last returns the last segment, or "" if the path is empty.
+func (p DiffPath) last() string {
 	if len(p) == 0 {
 		return ""
 	}
 	return p[len(p)-1]
 }
 
-// Root returns the first segment, or "" if the path is empty.
-func (p DiffPath) Root() string {
+// root returns the first segment, or "" if the path is empty.
+func (p DiffPath) root() string {
 	if len(p) == 0 {
 		return ""
 	}
 	return p[0]
 }
 
-// Depth returns the path depth (number of separators, i.e. len - 1).
-func (p DiffPath) Depth() int {
+// depth returns the path depth (number of separators, i.e. len - 1).
+func (p DiffPath) depth() int {
 	if len(p) == 0 {
 		return 0
 	}
 	return len(p) - 1
 }
 
-// Parent returns all but the last segment, or nil if empty or single-element.
-func (p DiffPath) Parent() DiffPath {
+// parent returns all but the last segment, or nil if empty or single-element.
+func (p DiffPath) parent() DiffPath {
 	if len(p) <= 1 {
 		return nil
 	}
 	return p[:len(p)-1]
 }
 
-// IsEmpty returns true if the path has no segments.
-func (p DiffPath) IsEmpty() bool {
+// isEmpty returns true if the path has no segments.
+func (p DiffPath) isEmpty() bool {
 	return len(p) == 0
 }
 
@@ -91,8 +92,8 @@ func (p DiffPath) GoPatchString() string {
 	return sb.String()
 }
 
-// HasNumericLast returns true if the last segment is a non-negative integer.
-func (p DiffPath) HasNumericLast() bool {
+// hasNumericLast returns true if the last segment is a non-negative integer.
+func (p DiffPath) hasNumericLast() bool {
 	if len(p) == 0 {
 		return false
 	}
@@ -108,17 +109,17 @@ func (p DiffPath) HasNumericLast() bool {
 	return true
 }
 
-// IsBareDocIndex returns true if the path is a single document index segment like [0].
-func (p DiffPath) IsBareDocIndex() bool {
+// isBareDocIndex returns true if the path is a single document index segment like [0].
+func (p DiffPath) isBareDocIndex() bool {
 	if len(p) != 1 {
 		return false
 	}
-	_, ok := p.DocIndex()
+	_, ok := p.docIndex()
 	return ok
 }
 
-// DocIndex returns the document index from the first segment if it's a [N] segment.
-func (p DiffPath) DocIndex() (int, bool) {
+// docIndex returns the document index from the first segment if it's a [N] segment.
+func (p DiffPath) docIndex() (int, bool) {
 	if len(p) == 0 {
 		return 0, false
 	}
@@ -153,12 +154,12 @@ func (p DiffPath) JSONPointerString() string {
 	return sb.String()
 }
 
-// DocIndexPrefix returns (index, remaining path, true) if path starts with [N] followed by more segments.
-func (p DiffPath) DocIndexPrefix() (int, DiffPath, bool) {
+// docIndexPrefix returns (index, remaining path, true) if path starts with [N] followed by more segments.
+func (p DiffPath) docIndexPrefix() (int, DiffPath, bool) {
 	if len(p) < 2 {
 		return 0, p, false
 	}
-	idx, ok := p.DocIndex()
+	idx, ok := p.docIndex()
 	if !ok {
 		return 0, p, false
 	}
@@ -167,7 +168,7 @@ func (p DiffPath) DocIndexPrefix() (int, DiffPath, bool) {
 
 // withoutDocIndex returns the path with any leading document index segment ([N]) removed.
 func (p DiffPath) withoutDocIndex() DiffPath {
-	if _, ok := p.DocIndex(); ok {
+	if _, ok := p.docIndex(); ok {
 		return p[1:]
 	}
 	return p

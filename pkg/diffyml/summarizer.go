@@ -1,7 +1,7 @@
 // summarizer.go - Summary output formatting.
 //
 // Contains FormatSummaryOutput which uses internal color constants.
-// The Summarizer type and AI integration live in pkg/diffyml/cli/.
+// AI summary generation lives in pkg/diffyml/cli/.
 package diffyml
 
 import "strings"

@@ -15,8 +15,8 @@ func TestCLI_DetailedOutputFormat(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("timeout: 30\nhost: localhost\n"),
-		ToContent:   []byte("timeout: 60\nhost: localhost\n"),
+		fromContent: []byte("timeout: 30\nhost: localhost\n"),
+		toContent:   []byte("timeout: 60\nhost: localhost\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -45,8 +45,8 @@ func TestCLI_DetailedIdenticalFiles(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: content,
-		ToContent:   content,
+		fromContent: content,
+		toContent:   content,
 	}
 
 	result := Run(cfg, rc)
@@ -71,8 +71,8 @@ func TestCLI_DetailedWithOmitHeader(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("key: old\n"),
-		ToContent:   []byte("key: new\n"),
+		fromContent: []byte("key: old\n"),
+		toContent:   []byte("key: new\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -100,8 +100,8 @@ func TestCLI_DetailedWithGoPatchStyle(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("config:\n  timeout: 30\n"),
-		ToContent:   []byte("config:\n  timeout: 60\n"),
+		fromContent: []byte("config:\n  timeout: 30\n"),
+		toContent:   []byte("config:\n  timeout: 60\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -128,8 +128,8 @@ func TestCLI_DetailedWithAllFlags(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("config:\n  timeout: 30\n"),
-		ToContent:   []byte("config:\n  timeout: 60\n"),
+		fromContent: []byte("config:\n  timeout: 30\n"),
+		toContent:   []byte("config:\n  timeout: 60\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -157,8 +157,8 @@ func TestCLI_DetailedWithSetExitCode(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("key: old\n"),
-		ToContent:   []byte("key: new\n"),
+		fromContent: []byte("key: old\n"),
+		toContent:   []byte("key: new\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -179,8 +179,8 @@ func TestCLI_DetailedWithSetExitCodeNoDiffs(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: content,
-		ToContent:   content,
+		fromContent: content,
+		toContent:   content,
 	}
 
 	result := Run(cfg, rc)
@@ -199,8 +199,8 @@ func TestCLI_DetailedMultipleChanges(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("timeout: 30\nhost: localhost\nport: 8080\n"),
-		ToContent:   []byte("timeout: 60\nhost: production\nport: 8080\n"),
+		fromContent: []byte("timeout: 30\nhost: localhost\nport: 8080\n"),
+		toContent:   []byte("timeout: 60\nhost: production\nport: 8080\n"),
 	}
 
 	result := Run(cfg, rc)
@@ -225,8 +225,8 @@ func TestCLI_DetailedStructuredAddition(t *testing.T) {
 	rc := &RunConfig{
 		Stdout:      &stdout,
 		Stderr:      &stderr,
-		FromContent: []byte("items: []\n"),
-		ToContent:   []byte("items:\n  - name: nginx\n    port: 80\n"),
+		fromContent: []byte("items: []\n"),
+		toContent:   []byte("items:\n  - name: nginx\n    port: 80\n"),
 	}
 
 	result := Run(cfg, rc)

@@ -331,64 +331,35 @@ data:
 	}
 }
 
-func TestIdentifierWithAdditional_DefaultFields(t *testing.T) {
+func TestIdentifierFromMap_DefaultFields(t *testing.T) {
 	m := map[string]any{
 		"name": "test-name",
 		"id":   "test-id",
 	}
-	id := IdentifierWithAdditional(m, nil)
+	id := identifierFromMap(m, nil)
 	if id != "test-name" {
 		t.Errorf("expected 'test-name', got %q", id)
 	}
 }
 
-func TestIdentifierWithAdditional_CustomField(t *testing.T) {
+func TestIdentifierFromMap_CustomField(t *testing.T) {
 	m := map[string]any{
 		"key":      "my-key",
 		"otherKey": "ignored",
 	}
-	id := IdentifierWithAdditional(m, []string{"key"})
+	id := identifierFromMap(m, []string{"key"})
 	if id != "my-key" {
 		t.Errorf("expected 'my-key', got %q", id)
 	}
 }
 
-func TestIdentifierWithAdditional_NoMatch(t *testing.T) {
+func TestIdentifierFromMap_NoMatch(t *testing.T) {
 	m := map[string]any{
 		"foo": "bar",
 	}
-	id := IdentifierWithAdditional(m, nil)
+	id := identifierFromMap(m, nil)
 	if id != nil {
 		t.Errorf("expected nil, got %v", id)
-	}
-}
-
-func TestCanMatchByIdentifierWithAdditional_CustomFields(t *testing.T) {
-	list := []any{
-		map[string]any{"key": "a", "value": 1},
-		map[string]any{"key": "b", "value": 2},
-	}
-	if !CanMatchByIdentifierWithAdditional(list, []string{"key"}) {
-		t.Error("expected list to be matchable by custom 'key' field")
-	}
-}
-
-func TestCanMatchByIdentifierWithAdditional_NoMatchingField(t *testing.T) {
-	list := []any{
-		map[string]any{"foo": "a"},
-		map[string]any{"foo": "b"},
-	}
-	if CanMatchByIdentifierWithAdditional(list, nil) {
-		t.Error("expected list without name/id to NOT be matchable")
-	}
-}
-
-func TestCanMatchByIdentifierWithAdditional_NonComparableIdentifier(t *testing.T) {
-	list := []any{
-		map[string]any{"name": []any{"x"}},
-	}
-	if CanMatchByIdentifierWithAdditional(list, nil) {
-		t.Error("expected list with non-comparable identifier to NOT be matchable")
 	}
 }
 
@@ -568,25 +539,14 @@ func TestIsKubernetesResource_NonStringKind(t *testing.T) {
 	}
 }
 
-func TestIdentifierWithAdditional_FallbackToId(t *testing.T) {
+func TestIdentifierFromMap_FallbackToId(t *testing.T) {
 	m := map[string]any{
 		"id":  "my-id",
 		"foo": "bar",
 	}
-	id := IdentifierWithAdditional(m, nil)
+	id := identifierFromMap(m, nil)
 	if id != "my-id" {
 		t.Errorf("expected 'my-id', got %v", id)
-	}
-}
-
-func TestCanMatchByIdentifierWithAdditional_OrderedMapWithId(t *testing.T) {
-	om := NewOrderedMap()
-	om.Keys = append(om.Keys, "id")
-	om.Values["id"] = "item-1"
-
-	list := []any{om}
-	if !CanMatchByIdentifierWithAdditional(list, nil) {
-		t.Error("expected OrderedMap with 'id' field to be matchable")
 	}
 }
 
@@ -1427,51 +1387,6 @@ metadata:
 	}
 }
 
-func TestK8sResourceDisplayName_NotK8s(t *testing.T) {
-	doc := map[string]any{"key": "value"}
-	if name := K8sResourceDisplayName(doc); name != "" {
-		t.Errorf("expected empty display name for non-K8s doc, got %q", name)
-	}
-}
-
-func TestK8sResourceKind(t *testing.T) {
-	k8s := map[string]any{
-		"apiVersion": "v1",
-		"kind":       "Secret",
-		"metadata":   map[string]any{"name": "foo"},
-	}
-	if got := K8sResourceKind(k8s); got != "Secret" {
-		t.Errorf("expected 'Secret', got %q", got)
-	}
-	if got := K8sResourceKind(map[string]any{"key": "value"}); got != "" {
-		t.Errorf("expected empty string for non-K8s doc, got %q", got)
-	}
-}
-
-func TestK8sResourceDisplayName_WithNamespace(t *testing.T) {
-	doc := map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": "web", "namespace": "prod"},
-	}
-	want := "apps/v1/Deployment/prod/web"
-	if got := K8sResourceDisplayName(doc); got != want {
-		t.Errorf("K8sResourceDisplayName() = %q, want %q", got, want)
-	}
-}
-
-func TestK8sResourceDisplayName_WithoutNamespace(t *testing.T) {
-	doc := map[string]any{
-		"apiVersion": "v1",
-		"kind":       "Namespace",
-		"metadata":   map[string]any{"name": "prod"},
-	}
-	want := "v1/Namespace/prod"
-	if got := K8sResourceDisplayName(doc); got != want {
-		t.Errorf("K8sResourceDisplayName() = %q, want %q", got, want)
-	}
-}
-
 // TestIsKubernetesResource_NameExplicitNil covers the path where metadata.name
 // exists as a key but holds an explicit nil — without the generateName fallback
 // the resource must be rejected. Kills the INVERT_LOGICAL mutant on the first
@@ -1501,41 +1416,6 @@ func TestIsKubernetesResource_GenerateNameExplicitNil(t *testing.T) {
 	}
 	if IsKubernetesResource(doc) {
 		t.Error("expected explicit nil generateName to NOT be detected as K8s resource")
-	}
-}
-
-// TestCanMatchByIdentifierWithAdditional_OrderedMapWithoutIdContinuesLoop
-// places an OrderedMap with no identifier before a plain map that does have
-// one. The function must `continue` past the OM and inspect the map. Kills the
-// INVERT_LOOP_CTRL mutant that flips `continue` to `break` — with `break`, the
-// map is never inspected and hasIdentifier stays false.
-func TestCanMatchByIdentifierWithAdditional_OrderedMapWithoutIdContinuesLoop(t *testing.T) {
-	omWithoutId := NewOrderedMap()
-	omWithoutId.Keys = append(omWithoutId.Keys, "foo")
-	omWithoutId.Values["foo"] = "bar"
-
-	list := []any{
-		omWithoutId,
-		map[string]any{"name": "real"},
-	}
-	if !CanMatchByIdentifierWithAdditional(list, nil) {
-		t.Error("expected later plain map with name to make the list matchable")
-	}
-}
-
-// TestCanMatchByIdentifierWithAdditional_NonMapItemRejected ensures a non-map
-// element short-circuits to false even when a later element would otherwise
-// supply an identifier. Kills the BRANCH_IF mutant that removes the early
-// `return false` for non-map items — with the mutation, the non-map is
-// silently skipped and the trailing map's identifier wrongly makes the list
-// matchable.
-func TestCanMatchByIdentifierWithAdditional_NonMapItemRejected(t *testing.T) {
-	list := []any{
-		"not-a-map",
-		map[string]any{"name": "real"},
-	}
-	if CanMatchByIdentifierWithAdditional(list, nil) {
-		t.Error("expected list containing a non-map item to NOT be matchable")
 	}
 }
 

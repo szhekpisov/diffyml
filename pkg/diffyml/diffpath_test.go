@@ -28,7 +28,7 @@ func TestDiffPath_String(t *testing.T) {
 
 func TestDiffPath_Append(t *testing.T) {
 	p := DiffPath{"a", "b"}
-	p2 := p.Append("c")
+	p2 := p.append("c")
 
 	if got := p2.String(); got != "a.b.c" {
 		t.Errorf("Append result = %q, want %q", got, "a.b.c")
@@ -40,30 +40,30 @@ func TestDiffPath_Append(t *testing.T) {
 
 	// Append to nil
 	var nilPath DiffPath
-	p3 := nilPath.Append("x")
+	p3 := nilPath.append("x")
 	if got := p3.String(); got != "x" {
 		t.Errorf("nil.Append(x) = %q, want %q", got, "x")
 	}
 }
 
 func TestDiffPath_Last(t *testing.T) {
-	if got := (DiffPath{"a", "b"}).Last(); got != "b" {
+	if got := (DiffPath{"a", "b"}).last(); got != "b" {
 		t.Errorf("Last() = %q, want %q", got, "b")
 	}
-	if got := (DiffPath{}).Last(); got != "" {
+	if got := (DiffPath{}).last(); got != "" {
 		t.Errorf("empty.Last() = %q, want %q", got, "")
 	}
 	var nilPath DiffPath
-	if got := nilPath.Last(); got != "" {
+	if got := nilPath.last(); got != "" {
 		t.Errorf("nil.Last() = %q, want %q", got, "")
 	}
 }
 
 func TestDiffPath_Root(t *testing.T) {
-	if got := (DiffPath{"a", "b"}).Root(); got != "a" {
+	if got := (DiffPath{"a", "b"}).root(); got != "a" {
 		t.Errorf("Root() = %q, want %q", got, "a")
 	}
-	if got := (DiffPath{}).Root(); got != "" {
+	if got := (DiffPath{}).root(); got != "" {
 		t.Errorf("empty.Root() = %q, want %q", got, "")
 	}
 }
@@ -79,7 +79,7 @@ func TestDiffPath_Depth(t *testing.T) {
 		{DiffPath{"a", "b", "c"}, 2},
 	}
 	for _, tt := range tests {
-		if got := tt.path.Depth(); got != tt.want {
+		if got := tt.path.depth(); got != tt.want {
 			t.Errorf("DiffPath%v.Depth() = %d, want %d", []string(tt.path), got, tt.want)
 		}
 	}
@@ -87,28 +87,28 @@ func TestDiffPath_Depth(t *testing.T) {
 
 func TestDiffPath_Parent(t *testing.T) {
 	p := DiffPath{"a", "b", "c"}
-	parent := p.Parent()
+	parent := p.parent()
 	if got := parent.String(); got != "a.b" {
 		t.Errorf("Parent() = %q, want %q", got, "a.b")
 	}
 
-	if got := (DiffPath{"a"}).Parent(); got != nil {
+	if got := (DiffPath{"a"}).parent(); got != nil {
 		t.Errorf("single.Parent() = %v, want nil", got)
 	}
-	if got := (DiffPath{}).Parent(); got != nil {
+	if got := (DiffPath{}).parent(); got != nil {
 		t.Errorf("empty.Parent() = %v, want nil", got)
 	}
 }
 
 func TestDiffPath_IsEmpty(t *testing.T) {
-	if !(DiffPath{}).IsEmpty() {
+	if !(DiffPath{}).isEmpty() {
 		t.Error("DiffPath{}.IsEmpty() = false, want true")
 	}
 	var nilPath DiffPath
-	if !nilPath.IsEmpty() {
+	if !nilPath.isEmpty() {
 		t.Error("nil.IsEmpty() = false, want true")
 	}
-	if (DiffPath{"a"}).IsEmpty() {
+	if (DiffPath{"a"}).isEmpty() {
 		t.Error("DiffPath{a}.IsEmpty() = true, want false")
 	}
 }
@@ -125,24 +125,24 @@ func TestDiffPath_HasNumericLast(t *testing.T) {
 		{nil, false},
 	}
 	for _, tt := range tests {
-		if got := tt.path.HasNumericLast(); got != tt.want {
+		if got := tt.path.hasNumericLast(); got != tt.want {
 			t.Errorf("DiffPath%v.HasNumericLast() = %v, want %v", []string(tt.path), got, tt.want)
 		}
 	}
 }
 
 func TestDiffPath_DocIndex(t *testing.T) {
-	idx, ok := DiffPath{"[0]", "spec"}.DocIndex()
+	idx, ok := DiffPath{"[0]", "spec"}.docIndex()
 	if !ok || idx != 0 {
 		t.Errorf("DocIndex() = (%d, %v), want (0, true)", idx, ok)
 	}
 
-	_, ok = DiffPath{"spec"}.DocIndex()
+	_, ok = DiffPath{"spec"}.docIndex()
 	if ok {
 		t.Error("DocIndex() on non-doc-index should return false")
 	}
 
-	_, ok = DiffPath(nil).DocIndex()
+	_, ok = DiffPath(nil).docIndex()
 	if ok {
 		t.Error("DocIndex() on nil should return false")
 	}

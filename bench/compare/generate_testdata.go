@@ -119,7 +119,7 @@ func generateFrom(n int) []byte {
 	var b strings.Builder
 	b.WriteString(header())
 	b.WriteString("services:\n")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		fmt.Fprintf(&b, "- name: service-%03d\n", i)
 		fmt.Fprintf(&b, "  version: 1.0.%d\n", i%10)
 		fmt.Fprintf(&b, "  replicas: %d\n", 1+(i%5))
@@ -145,10 +145,7 @@ func generateTo(n int) []byte {
 
 	// Skip first 2 services (removed), add the rest with modifications.
 	removed := 2
-	added := n / 10
-	if added < 1 {
-		added = 1
-	}
+	added := max(n/10, 1)
 	for i := removed; i < n; i++ {
 		fmt.Fprintf(&b, "- name: service-%03d\n", i)
 		if i%5 == 0 {

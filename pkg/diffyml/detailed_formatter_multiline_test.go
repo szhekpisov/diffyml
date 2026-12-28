@@ -427,13 +427,13 @@ func TestDetailedFormatter_ContextLinesZero(t *testing.T) {
 func TestDetailedFormatter_CollapsedLineCount(t *testing.T) {
 	// Create a multiline diff where many lines are unchanged
 	var fromLines, toLines []string
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		fromLines = append(fromLines, "unchanged line")
 		toLines = append(toLines, "unchanged line")
 	}
 	fromLines = append(fromLines, "CHANGED FROM")
 	toLines = append(toLines, "CHANGED TO")
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		fromLines = append(fromLines, "more unchanged")
 		toLines = append(toLines, "more unchanged")
 	}

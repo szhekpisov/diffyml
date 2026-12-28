@@ -1301,7 +1301,7 @@ func TestFilterDiffs_IncludePaths_DocIndexAgnosticAcrossDocs(t *testing.T) {
 		t.Fatalf("expected 3 annotations diffs across docs, got %d", len(result))
 	}
 	for _, d := range result {
-		if d.Path.Last() != "annotations" {
+		if d.Path.last() != "annotations" {
 			t.Errorf("unexpected diff included: %s", d.Path)
 		}
 	}
@@ -1318,7 +1318,7 @@ func TestFilterDiffs_ExcludePaths_DocScopedFilterKeepsOtherDocs(t *testing.T) {
 		t.Fatalf("expected 2 diffs (docs 1 and 2 untouched), got %d", len(result))
 	}
 	for _, d := range result {
-		if idx, _ := d.Path.DocIndex(); idx == 0 {
+		if idx, _ := d.Path.docIndex(); idx == 0 {
 			t.Errorf("doc 0 diff should have been excluded: %s", d.Path)
 		}
 	}
@@ -1337,7 +1337,7 @@ func TestFilterDiffs_ExcludePaths_BareDocIndexExcludesWholeDoc(t *testing.T) {
 	result := FilterDiffs(diffs, opts)
 
 	for _, d := range result {
-		if idx, _ := d.Path.DocIndex(); idx == 2 {
+		if idx, _ := d.Path.docIndex(); idx == 2 {
 			t.Errorf("all doc 2 diffs should be excluded, got %s", d.Path)
 		}
 	}
@@ -1367,5 +1367,39 @@ func TestFilterDiffs_ExcludePaths_DocIndexStrippedNestedKey(t *testing.T) {
 	}
 	if result[0].Path.String() != "[1].data.key1" {
 		t.Errorf("expected [1].data.key1 to survive, got %s", result[0].Path)
+	}
+}
+
+// TestFilterDiffsWithRegexpReport_NestedPathAttribution verifies that when a
+// non-first ExcludeRegexp pattern matches via a nested key inside a collapsed
+// map/list value, FilterReport.ExcludeHits attributes the hit to that exact
+// pattern index rather than index 0.
+func TestFilterDiffsWithRegexpReport_NestedPathAttribution(t *testing.T) {
+	diffs := []Difference{
+		{
+			Path: DiffPath{"metadata"},
+			Type: DiffAdded,
+			To: &OrderedMap{
+				Keys:   []string{"uid"},
+				Values: map[string]any{"uid": "abc"},
+			},
+		},
+	}
+	opts := &FilterOptions{
+		ExcludeRegexp: []string{
+			`^status\.`,
+			`^metadata\.uid$`,
+		},
+	}
+	report := &FilterReport{}
+	result, err := FilterDiffsWithRegexpReport(diffs, opts, report)
+	if err != nil {
+		t.Fatalf("FilterDiffsWithRegexpReport: %v", err)
+	}
+	if len(result) != 0 {
+		t.Fatalf("expected diff to be excluded by nested path regex, got %d surviving", len(result))
+	}
+	if report.ExcludeHits[0] != 0 || report.ExcludeHits[1] != 1 {
+		t.Errorf("ExcludeHits = %v, want [0 1]", report.ExcludeHits)
 	}
 }

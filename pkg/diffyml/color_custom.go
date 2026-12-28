@@ -12,15 +12,15 @@ import (
 	"strings"
 )
 
-// ColorRole represents a semantic color role in diff output.
-type ColorRole int
+// colorRole represents a semantic color role in diff output.
+type colorRole int
 
 const (
-	ColorRoleAdded ColorRole = iota
-	ColorRoleRemoved
-	ColorRoleModified
-	ColorRoleContext
-	ColorRoleDocName
+	colorRoleAdded colorRole = iota
+	colorRoleRemoved
+	colorRoleModified
+	colorRoleContext
+	colorRoleDocName
 )
 
 // CustomColor holds a parsed custom color specification.
@@ -31,6 +31,7 @@ type CustomColor struct {
 }
 
 // CustomColorPalette holds user-customizable colors for each semantic role.
+// Any nil field falls back to the corresponding built-in default color.
 type CustomColorPalette struct {
 	Added    *CustomColor
 	Removed  *CustomColor
@@ -42,50 +43,52 @@ type CustomColorPalette struct {
 // DefaultCustomColorPalette returns a palette with the built-in default colors.
 func DefaultCustomColorPalette() *CustomColorPalette {
 	return &CustomColorPalette{
-		Added:    &CustomColor{R: DetailedGreenR, G: DetailedGreenG, B: DetailedGreenB, ANSICode: colorGreen},
-		Removed:  &CustomColor{R: DetailedRedR, G: DetailedRedG, B: DetailedRedB, ANSICode: colorRed},
-		Modified: &CustomColor{R: DetailedYellowR, G: DetailedYellowG, B: DetailedYellowB, ANSICode: colorYellow},
-		Context:  &CustomColor{R: DetailedGrayR, G: DetailedGrayG, B: DetailedGrayB, ANSICode: colorGray},
-		DocName:  &CustomColor{R: DetailedDocNameR, G: DetailedDocNameG, B: DetailedDocNameB, ANSICode: colorCyan},
+		Added:    &CustomColor{R: detailedGreenR, G: detailedGreenG, B: detailedGreenB, ANSICode: colorGreen},
+		Removed:  &CustomColor{R: detailedRedR, G: detailedRedG, B: detailedRedB, ANSICode: colorRed},
+		Modified: &CustomColor{R: detailedYellowR, G: detailedYellowG, B: detailedYellowB, ANSICode: colorYellow},
+		Context:  &CustomColor{R: detailedGrayR, G: detailedGrayG, B: detailedGrayB, ANSICode: colorGray},
+		DocName:  &CustomColor{R: detailedDocNameR, G: detailedDocNameG, B: detailedDocNameB, ANSICode: colorCyan},
 	}
 }
 
 var defaultPalette = DefaultCustomColorPalette()
 
-func (p *CustomColorPalette) colorForRole(role ColorRole) *CustomColor {
+func (p *CustomColorPalette) colorForRole(role colorRole) *CustomColor {
+	var c *CustomColor
 	switch role {
-	case ColorRoleAdded:
-		return p.Added
-	case ColorRoleRemoved:
-		return p.Removed
-	case ColorRoleModified:
-		return p.Modified
-	case ColorRoleContext:
-		return p.Context
-	case ColorRoleDocName:
-		return p.DocName
+	case colorRoleAdded:
+		c = p.Added
+	case colorRoleRemoved:
+		c = p.Removed
+	case colorRoleModified:
+		c = p.Modified
+	case colorRoleContext:
+		c = p.Context
+	case colorRoleDocName:
+		c = p.DocName
 	default:
-		return p.Modified
+		c = p.Modified
 	}
+	if c == nil {
+		return defaultPalette.colorForRole(role)
+	}
+	return c
 }
 
-// ColorCode returns the ANSI escape string for a color role.
-// DefaultCustomColorPalette is constructed to mirror the built-in
-// DetailedColorCode / ContextColorCode / DocNameColorCode values exactly,
-// so for default roles we render straight from the palette's R/G/B/ANSICode
-// fields. TestCustomColorPalette_ColorCode_Default pins this equivalence.
-func (p *CustomColorPalette) ColorCode(role ColorRole, useTrueColor bool) string {
+// colorCode returns the ANSI escape string for a color role, using 24-bit
+// true color when useTrueColor is true or the 8-color ANSI fallback otherwise.
+func (p *CustomColorPalette) colorCode(role colorRole, useTrueColor bool) string {
 	c := p.colorForRole(role)
 	if useTrueColor {
-		return TrueColorCode(c.R, c.G, c.B)
+		return trueColorCode(c.R, c.G, c.B)
 	}
 	return c.ANSICode
 }
 
-// EntryPalette returns the YAML color palette for rendering diff entry values.
+// entryPalette returns the YAML color palette for rendering diff entry values.
 // For default colors, returns the existing cached palettes (zero allocation).
 // For custom colors, builds a flat palette using the custom color.
-func (p *CustomColorPalette) EntryPalette(diffType DiffType, useTrueColor bool) *YAMLColorPalette {
+func (p *CustomColorPalette) entryPalette(diffType DiffType, useTrueColor bool) *yamlColorPalette {
 	var c *CustomColor
 	switch diffType {
 	case DiffAdded:
@@ -96,13 +99,13 @@ func (p *CustomColorPalette) EntryPalette(diffType DiffType, useTrueColor bool) 
 		return entryPalette(diffType, useTrueColor)
 	}
 
-	if !c.IsCustom {
+	if c == nil || !c.IsCustom {
 		return entryPalette(diffType, useTrueColor)
 	}
 
 	if useTrueColor {
-		code := TrueColorCode(c.R, c.G, c.B)
-		return &YAMLColorPalette{
+		code := trueColorCode(c.R, c.G, c.B)
+		return &yamlColorPalette{
 			Key:            styleBold + code,
 			Scalar:         code,
 			MultilineText:  code,

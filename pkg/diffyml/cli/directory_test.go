@@ -22,7 +22,7 @@ func TestRunDirectory_IdenticalFiles_Exit0(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: value\n"), []byte("key: value\n")},
 	}
 
@@ -46,7 +46,7 @@ func TestRunDirectory_UnchangedCollapsedValueHonorsMaskPath(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"secret.yaml": {[]byte("name: app\npassword: sensitive\n"), []byte("name: app\npassword: sensitive\n")},
 	}
 
@@ -71,7 +71,7 @@ func TestRunDirectory_ModifiedFile_Exit1(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -97,7 +97,7 @@ func TestRunDirectory_AddedFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"new.yaml": {nil, []byte("key: value\n")},
 	}
 
@@ -123,7 +123,7 @@ func TestRunDirectory_RemovedFile(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"old.yaml": {[]byte("key: value\n"), nil},
 	}
 
@@ -149,7 +149,7 @@ func TestRunDirectory_MixedFiles(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"added.yaml":    {nil, []byte("new: true\n")},
 		"modified.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 		"removed.yaml":  {[]byte("gone: true\n"), nil},
@@ -184,7 +184,7 @@ func TestRunDirectory_NoDiffs_NoSetExitCode_Exit0(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -204,7 +204,7 @@ func TestRunDirectory_EmptyDirectories_Exit0(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{}
+	rc.filePairs = map[string][2][]byte{}
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Code != ExitCodeSuccess {
@@ -222,7 +222,7 @@ func TestRunDirectory_OmitHeader_SuppressesSummaryButKeepsFileHeaders(t *testing
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -246,7 +246,7 @@ func TestRunDirectory_ParseError_ContinuesProcessing(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"bad.yaml":  {[]byte("key: old\n"), []byte(":\nbad yaml [[[")},
 		"good.yaml": {[]byte("a: 1\n"), []byte("a: 2\n")},
 	}
@@ -275,7 +275,7 @@ func TestRunDirectory_ParseError_OnlyErrors_Exit255(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"bad.yaml": {[]byte("key: old\n"), []byte(":\nbad yaml [[[")},
 	}
 
@@ -298,7 +298,7 @@ func TestRunDirectory_IgnoreOrderChanges(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {
 			[]byte("items:\n  - a\n  - b\n"),
 			[]byte("items:\n  - b\n  - a\n"),
@@ -324,7 +324,7 @@ func TestRunDirectory_FilterFlag(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {
 			[]byte("config:\n  a: 1\n  b: 2\n"),
 			[]byte("config:\n  a: 10\n  b: 20\n"),
@@ -354,7 +354,7 @@ func TestRunDirectory_ExcludeFlag(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {
 			[]byte("config:\n  name: app\n  secret: old-pass\n"),
 			[]byte("config:\n  name: app-v2\n  secret: new-pass\n"),
@@ -384,7 +384,7 @@ func TestRunDirectory_OutputFormat_Compact(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -409,7 +409,7 @@ func TestRunDirectory_OutputFormat_Brief(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -434,7 +434,7 @@ func TestRunDirectory_OutputFormat_GitHub(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -460,7 +460,7 @@ func TestRunDirectory_SwapDirectories(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: from_val\n"), []byte("key: to_val\n")},
 	}
 
@@ -485,7 +485,7 @@ func TestRunDirectory_MultipleFilesWithFilter(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {
 			[]byte("name: app1\nreplicas: 1\n"),
 			[]byte("name: app2\nreplicas: 3\n"),
@@ -527,7 +527,7 @@ func TestRunDirectory_ExcludeAllDiffs_Exit0(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -550,7 +550,7 @@ func TestRunDirectory_GitLab_SingleJSONArray(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml":  {[]byte("key: old\n"), []byte("key: new\n")},
 		"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 	}
@@ -581,7 +581,7 @@ func TestRunDirectory_GitLab_NoFileHeaders(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -607,7 +607,7 @@ func TestRunDirectory_GitLab_EmptyProducesEmptyArray(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: same\n"), []byte("key: same\n")},
 	}
 
@@ -632,7 +632,7 @@ func TestRunDirectory_GitLab_EmptyDirectoriesProducesEmptyArray(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{}
+	rc.filePairs = map[string][2][]byte{}
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Code != ExitCodeSuccess {
@@ -655,7 +655,7 @@ func TestRunDirectory_GitLab_LocationPathIsFilePath(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -686,7 +686,7 @@ func TestRunDirectory_GitLab_DescriptionIncludesFilename(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -717,7 +717,7 @@ func TestRunDirectory_GitLab_UniqueFingerprintsAcrossFiles(t *testing.T) {
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
 	// Same change in two different files
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"file1.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 		"file2.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
@@ -749,7 +749,7 @@ func TestRunDirectory_GitLab_StripsDotSlashFromPairName(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"./deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -777,7 +777,7 @@ func TestRunDirectory_NonGitLab_StillHasFileHeaders(t *testing.T) {
 			var stdout, stderr strings.Builder
 			rc.Stdout = &stdout
 			rc.Stderr = &stderr
-			rc.FilePairs = map[string][2][]byte{
+			rc.filePairs = map[string][2][]byte{
 				"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 			}
 
@@ -802,7 +802,7 @@ func TestRunDirectory_GitLab_ExitCodePrecedence(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"bad.yaml":  {[]byte("key: old\n"), []byte(":\nbad yaml [[[")},
 		"good.yaml": {[]byte("a: 1\n"), []byte("a: 2\n")},
 	}
@@ -824,7 +824,7 @@ func TestRunDirectory_GitLab_OnlyErrors_Exit255(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"bad.yaml": {[]byte("key: old\n"), []byte(":\nbad yaml [[[")},
 	}
 
@@ -857,7 +857,7 @@ func TestRunDirectory_NonGitLab_FileHeadersPresent(t *testing.T) {
 			var stdout, stderr strings.Builder
 			rc.Stdout = &stdout
 			rc.Stderr = &stderr
-			rc.FilePairs = map[string][2][]byte{
+			rc.filePairs = map[string][2][]byte{
 				"deploy.yaml":  {[]byte("key: old\n"), []byte("key: new\n")},
 				"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 			}
@@ -944,7 +944,7 @@ func TestRunDirectory_NonGitLab_PerFileOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"a.yaml": {[]byte("key: old1\n"), []byte("key: new1\n")},
 		"b.yaml": {[]byte("key: old2\n"), []byte("key: new2\n")},
 	}
@@ -978,7 +978,7 @@ func TestRunDirectory_DetailedFormatter_FileHeadersInDirectoryMode(t *testing.T)
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"config.yaml": {[]byte("app:\n  name: old\n"), []byte("app:\n  name: new\n")},
 	}
 
@@ -1004,7 +1004,7 @@ func TestRunDirectory_GitHub_StructuredOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml":  {[]byte("key: old\n"), []byte("key: new\n")},
 		"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 	}
@@ -1048,7 +1048,7 @@ func TestRunDirectory_GitHub_EmptyProducesEmptyString(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: same\n"), []byte("key: same\n")},
 	}
 
@@ -1073,7 +1073,7 @@ func TestRunDirectory_Gitea_StructuredOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -1105,7 +1105,7 @@ func TestRunDirectory_GitHub_StripsDotSlashFromPairName(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"./deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
 
@@ -1140,11 +1140,11 @@ func TestRunDirectory_WithSummary_NonStructured(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml":  {[]byte("key: old\n"), []byte("key: new\n")},
 		"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Err != nil {
@@ -1183,10 +1183,10 @@ func TestRunDirectory_WithSummary_Structured(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Err != nil {
@@ -1217,10 +1217,10 @@ func TestRunDirectory_WithSummary_NoDiffs_NoAPICall(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: same\n"), []byte("key: same\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 
@@ -1247,10 +1247,10 @@ func TestRunDirectory_WithSummary_APIFailure_Warning(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 
@@ -1286,10 +1286,10 @@ func TestRunDirectory_BriefSummary_ReplacesOutput(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 
@@ -1322,10 +1322,10 @@ func TestRunDirectory_BriefSummary_FallbackOnAPIFailure(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 
@@ -1359,10 +1359,10 @@ func TestRunDirectory_WithSummary_PreservesExitCode(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Code != ExitCodeDifferences {
@@ -1388,10 +1388,10 @@ func TestRunDirectory_WithoutSummary_NoAPICall(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 
@@ -1422,11 +1422,11 @@ func TestRunDirectory_WithSummary_GitLab_AppendsSummary(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml":  {[]byte("key: old\n"), []byte("key: new\n")},
 		"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 	if result.Err != nil {
@@ -1477,10 +1477,10 @@ func TestRunDirectory_WithSummary_APIFailure_PreservesExitCodeWithSetExitCode(t 
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	result := runDirectory(cfg, rc, "", "")
 	// Exit code should be 1 (differences), not 255 (error) despite API failure
@@ -1526,11 +1526,11 @@ func TestRunDirectory_WithSummary_MultipleFiles_SingleSummary(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml":  {[]byte("replicas: 1\n"), []byte("replicas: 3\n")},
 		"service.yaml": {[]byte("port: 80\n"), []byte("port: 443\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 
@@ -1565,7 +1565,7 @@ func TestRunDirectory_StructuredFormatter_ZeroDiffs_ExitCode(t *testing.T) {
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
 	// Identical files → zero diffs
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"same.yaml": {[]byte("key: val\n"), []byte("key: val\n")},
 	}
 
@@ -1597,10 +1597,10 @@ func TestRunDirectory_WithSummary_Gitea_AppendsSummary(t *testing.T) {
 	var stdout, stderr strings.Builder
 	rc.Stdout = &stdout
 	rc.Stderr = &stderr
-	rc.FilePairs = map[string][2][]byte{
+	rc.filePairs = map[string][2][]byte{
 		"deploy.yaml": {[]byte("key: old\n"), []byte("key: new\n")},
 	}
-	rc.SummaryAPIURL = server.URL
+	rc.summaryAPIURL = server.URL
 
 	runDirectory(cfg, rc, "", "")
 

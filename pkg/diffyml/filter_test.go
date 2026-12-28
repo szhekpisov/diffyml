@@ -1369,3 +1369,37 @@ func TestFilterDiffs_ExcludePaths_DocIndexStrippedNestedKey(t *testing.T) {
 		t.Errorf("expected [1].data.key1 to survive, got %s", result[0].Path)
 	}
 }
+
+// TestFilterDiffsWithRegexpReport_NestedPathAttribution verifies that when a
+// non-first ExcludeRegexp pattern matches via a nested key inside a collapsed
+// map/list value, FilterReport.ExcludeHits attributes the hit to that exact
+// pattern index rather than index 0.
+func TestFilterDiffsWithRegexpReport_NestedPathAttribution(t *testing.T) {
+	diffs := []Difference{
+		{
+			Path: DiffPath{"metadata"},
+			Type: DiffAdded,
+			To: &OrderedMap{
+				Keys:   []string{"uid"},
+				Values: map[string]any{"uid": "abc"},
+			},
+		},
+	}
+	opts := &FilterOptions{
+		ExcludeRegexp: []string{
+			`^status\.`,
+			`^metadata\.uid$`,
+		},
+	}
+	report := &FilterReport{}
+	result, err := FilterDiffsWithRegexpReport(diffs, opts, report)
+	if err != nil {
+		t.Fatalf("FilterDiffsWithRegexpReport: %v", err)
+	}
+	if len(result) != 0 {
+		t.Fatalf("expected diff to be excluded by nested path regex, got %d surviving", len(result))
+	}
+	if report.ExcludeHits[0] != 0 || report.ExcludeHits[1] != 1 {
+		t.Errorf("ExcludeHits = %v, want [0 1]", report.ExcludeHits)
+	}
+}

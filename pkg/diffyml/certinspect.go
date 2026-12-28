@@ -48,26 +48,6 @@ func formatParsedCertificate(cert *x509.Certificate) string {
 	)
 }
 
-// IsPEMCertificate checks if a string is a PEM-encoded X.509 certificate.
-// Returns true only if the trimmed string starts with the PEM CERTIFICATE header,
-// decodes as a valid PEM block with type "CERTIFICATE", parses as a valid X.509
-// certificate, and contains no additional PEM blocks (certificate chains return false).
-func IsPEMCertificate(s string) bool {
-	_, ok := parseSinglePEMCert(s)
-	return ok
-}
-
-// FormatCertificate parses a PEM-encoded certificate string and returns a
-// human-readable single-line summary. Returns the original string unchanged
-// if parsing fails.
-func FormatCertificate(s string) string {
-	cert, ok := parseSinglePEMCert(s)
-	if !ok {
-		return s
-	}
-	return formatParsedCertificate(cert)
-}
-
 // inspectCertificate replaces a single PEM certificate with its one-line summary
 // when enabled. Anything else comes back untouched.
 func inspectCertificate(val any, enabled bool) any {

@@ -55,17 +55,17 @@ func TestClamp_InRange(t *testing.T) {
 	}
 }
 
-// --- ContextColorCode: true color path ---
+// --- ColorRoleContext: true color and basic ANSI paths ---
 
 func TestContextColorCode_TrueColor(t *testing.T) {
-	code := ContextColorCode(true)
+	code := DefaultCustomColorPalette().ColorCode(ColorRoleContext, true)
 	if !strings.HasPrefix(code, "\033[38;2;") {
 		t.Errorf("expected true color ANSI prefix, got %q", code)
 	}
 }
 
 func TestContextColorCode_Basic(t *testing.T) {
-	code := ContextColorCode(false)
+	code := DefaultCustomColorPalette().ColorCode(ColorRoleContext, false)
 	if code != "\033[90m" {
 		t.Errorf("expected gray ANSI code \\033[90m, got %q", code)
 	}

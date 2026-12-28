@@ -1672,50 +1672,6 @@ func TestGitLabFormatter_BackwardCompat_SpecialCharsInValues(t *testing.T) {
 	}
 }
 
-// FormatSingle tests
-
-func TestFormatSingle_AllFormatters(t *testing.T) {
-	diffs := []Difference{
-		{Path: DiffPath{"key", "added"}, Type: DiffAdded, To: "value"},
-		{Path: DiffPath{"key", "removed"}, Type: DiffRemoved, From: "value"},
-		{Path: DiffPath{"key", "modified"}, Type: DiffModified, From: "old", To: "new"},
-		{Path: DiffPath{"key", "order"}, Type: DiffOrderChanged},
-	}
-	opts := DefaultFormatOptions()
-
-	type singleFormatter interface {
-		FormatSingle(diff Difference, opts *FormatOptions) string
-	}
-
-	formatters := map[string]singleFormatter{
-		"compact": &CompactFormatter{},
-		"brief":   &BriefFormatter{},
-		"github":  &GitHubFormatter{},
-		"gitlab":  &GitLabFormatter{},
-	}
-
-	for name, f := range formatters {
-		for _, diff := range diffs {
-			t.Run(name+"/"+diff.Path.String(), func(t *testing.T) {
-				output := f.FormatSingle(diff, opts)
-				if output == "" {
-					t.Errorf("%s.FormatSingle returned empty for %s", name, diff.Path.String())
-				}
-			})
-		}
-	}
-}
-
-func TestCompactFormatter_FormatSingle_NilOpts(t *testing.T) {
-	f := &CompactFormatter{}
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: "value"}
-
-	output := f.FormatSingle(diff, nil)
-	if output == "" {
-		t.Error("FormatSingle with nil opts should produce output")
-	}
-}
-
 // Inline format with color for all diff types
 
 func TestCompactFormatter_InlineColor(t *testing.T) {
@@ -1848,7 +1804,7 @@ func TestCompactFormatter_GoPatchStylePath(t *testing.T) {
 	opts.UseGoPatchStyle = true
 
 	diff := Difference{Path: DiffPath{"config", "items", "0", "name"}, Type: DiffModified, From: "old", To: "new"}
-	output := f.FormatSingle(diff, opts)
+	output := f.Format([]Difference{diff}, opts)
 	if !strings.Contains(output, "/config/items/0/name") {
 		t.Errorf("expected Go-Patch style path, got: %s", output)
 	}
@@ -1860,7 +1816,7 @@ func TestFormatValue_Nil(t *testing.T) {
 
 	// Modified diff with nil From value exercises formatValue(nil)
 	diff := Difference{Path: DiffPath{"key"}, Type: DiffModified, From: nil, To: "new"}
-	output := f.FormatSingle(diff, opts)
+	output := f.Format([]Difference{diff}, opts)
 	if !strings.Contains(output, "<nil>") {
 		t.Errorf("expected <nil> for nil value, got: %s", output)
 	}
@@ -2534,41 +2490,6 @@ func TestJSONFormatter_InfNaNValues(t *testing.T) {
 	}
 }
 
-func TestJSONFormatter_FormatSingle(t *testing.T) {
-	f := &JSONFormatter{}
-	diff := Difference{
-		Path: DiffPath{"spec", "replicas"},
-		Type: DiffModified,
-		From: 3,
-		To:   5,
-	}
-
-	output := f.FormatSingle(diff, DefaultFormatOptions())
-
-	var result map[string]any
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("FormatSingle output is not valid JSON: %v\noutput: %s", err, output)
-	}
-	if result["path"] != "spec.replicas" {
-		t.Errorf("expected path 'spec.replicas', got %v", result["path"])
-	}
-	if result["type"] != "modified" {
-		t.Errorf("expected type 'modified', got %v", result["type"])
-	}
-}
-
-func TestJSONFormatter_FormatSingle_NilOpts(t *testing.T) {
-	f := &JSONFormatter{}
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: "val"}
-
-	output := f.FormatSingle(diff, nil)
-
-	var result map[string]any
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		t.Fatalf("FormatSingle with nil opts is not valid JSON: %v", err)
-	}
-}
-
 func TestJSONFormatter_NestedListValues(t *testing.T) {
 	f := &JSONFormatter{}
 	diffs := []Difference{
@@ -2588,18 +2509,6 @@ func TestJSONFormatter_NestedListValues(t *testing.T) {
 	}
 	if len(toVal) != 3 {
 		t.Errorf("expected 3 items, got %d", len(toVal))
-	}
-}
-
-func TestJSONFormatter_FormatSingle_MarshalError(t *testing.T) {
-	f := &JSONFormatter{}
-	// A func value passes through jsonPrepareValue's default case
-	// but causes json.Marshal to fail.
-	diff := Difference{Path: DiffPath{"key"}, Type: DiffAdded, To: func() {}}
-
-	output := f.FormatSingle(diff, DefaultFormatOptions())
-	if output != "{}\n" {
-		t.Errorf("expected fallback {}, got %q", output)
 	}
 }
 
@@ -3146,7 +3055,7 @@ func TestCompactFormatter_DocumentName(t *testing.T) {
 		To:           5,
 		DocumentName: "apps/v1/Deployment/web",
 	}
-	output := f.FormatSingle(diff, DefaultFormatOptions())
+	output := f.Format([]Difference{diff}, DefaultFormatOptions())
 	if !strings.Contains(output, "(apps/v1/Deployment/web)") {
 		t.Errorf("expected document name in compact output, got: %q", output)
 	}

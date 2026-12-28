@@ -84,15 +84,11 @@ func TestInverseFormat_Brief(t *testing.T) {
 	if strings.TrimSpace(out) != "2 unchanged" {
 		t.Errorf("expected '2 unchanged', got %q", out)
 	}
-	single := (&BriefFormatter{}).FormatSingle(diffs[0], nil)
-	if single != "= a\n" {
-		t.Errorf("expected '= a', got %q", single)
-	}
 }
 
 func TestInverseFormat_GitHub(t *testing.T) {
 	diff := unchangedScalarDiff(DiffPath{"a"}, "x")
-	out := (&GitHubFormatter{}).FormatSingle(diff, nil)
+	out := (&GitHubFormatter{}).Format([]Difference{diff}, nil)
 	if !strings.Contains(out, "::notice title=YAML Unchanged::") {
 		t.Errorf("expected notice/YAML Unchanged, got %q", out)
 	}

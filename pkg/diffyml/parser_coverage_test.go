@@ -2,106 +2,10 @@ package diffyml
 
 import (
 	"errors"
-	"io"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 )
-
-// drainDocumentParser reads all documents from a DocumentParser and returns them.
-// If wantErr is true, returns (nil, true) when an error is encountered.
-func drainDocumentParser(t *testing.T, p *DocumentParser, wantErr bool) (docs []any, gotErr bool) {
-	t.Helper()
-	for {
-		doc, err := p.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			if wantErr {
-				return nil, true
-			}
-			t.Fatalf("unexpected error: %v", err)
-		}
-		docs = append(docs, doc)
-	}
-	return docs, false
-}
-
-func TestDocumentParser(t *testing.T) {
-	tests := []struct {
-		name      string
-		input     string
-		wantDocs  int
-		wantFirst any // expected first doc value (nil means nil doc)
-		wantErr   bool
-	}{
-		{
-			name:     "single document",
-			input:    "foo: bar\n",
-			wantDocs: 1,
-		},
-		{
-			name:     "empty content",
-			input:    "",
-			wantDocs: 1, // returns one nil document
-		},
-		{
-			name:     "multi document",
-			input:    "a: 1\n---\nb: 2\n",
-			wantDocs: 2,
-		},
-		{
-			name:    "invalid yaml",
-			input:   ":\n  :\n    - :\n  bad:\n    indent\n  wrong:\n",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := NewDocumentParser([]byte(tt.input))
-
-			if p.Done() {
-				t.Fatal("parser should not be done before any calls")
-			}
-			if p.DocumentCount() != 0 {
-				t.Fatalf("expected initial doc count 0, got %d", p.DocumentCount())
-			}
-
-			docs, gotErr := drainDocumentParser(t, p, tt.wantErr)
-			if gotErr {
-				return
-			}
-
-			if tt.wantErr {
-				t.Fatal("expected error but got none")
-			}
-
-			if len(docs) != tt.wantDocs {
-				t.Errorf("expected %d docs, got %d", tt.wantDocs, len(docs))
-			}
-
-			if !p.Done() {
-				t.Error("parser should be done after EOF")
-			}
-			if p.DocumentCount() != tt.wantDocs {
-				t.Errorf("expected document count %d, got %d", tt.wantDocs, p.DocumentCount())
-			}
-		})
-	}
-
-	// Sub-test: done stays EOF
-	t.Run("done stays EOF", func(t *testing.T) {
-		p := NewDocumentParser([]byte("x: 1\n"))
-		drainDocumentParser(t, p, false)
-		// Subsequent call should still be EOF
-		_, err := p.Next()
-		if !errors.Is(err, io.EOF) {
-			t.Errorf("expected io.EOF on repeated call, got %v", err)
-		}
-	})
-}
 
 func TestParseError_Error(t *testing.T) {
 	t.Run("with line", func(t *testing.T) {

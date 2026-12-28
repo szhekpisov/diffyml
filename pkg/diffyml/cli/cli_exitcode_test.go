@@ -81,9 +81,6 @@ func TestExitResult_Success(t *testing.T) {
 	if result.Err != nil {
 		t.Errorf("expected nil error, got %v", result.Err)
 	}
-	if !result.IsSuccess() {
-		t.Error("expected IsSuccess() to return true")
-	}
 }
 
 func TestExitResult_WithError(t *testing.T) {
@@ -95,37 +92,11 @@ func TestExitResult_WithError(t *testing.T) {
 	if !errors.Is(result.Err, err) {
 		t.Errorf("expected error %v, got %v", err, result.Err)
 	}
-	if result.IsSuccess() {
-		t.Error("expected IsSuccess() to return false")
-	}
 }
 
-func TestExitResult_HasDifferences(t *testing.T) {
+func TestExitResult_Differences(t *testing.T) {
 	result := NewExitResult(ExitCodeDifferences, nil)
 	if result.Code != ExitCodeDifferences {
 		t.Errorf("expected code %d, got %d", ExitCodeDifferences, result.Code)
-	}
-	if result.HasDifferences() != true {
-		t.Error("expected HasDifferences() to return true")
-	}
-}
-
-func TestExitResult_String(t *testing.T) {
-	tests := []struct {
-		code     int
-		err      error
-		contains string
-	}{
-		{ExitCodeSuccess, nil, "success"},
-		{ExitCodeDifferences, nil, "differences"},
-		{ExitCodeError, fmt.Errorf("parse failed"), "parse failed"},
-	}
-
-	for _, tc := range tests {
-		result := NewExitResult(tc.code, tc.err)
-		str := result.String()
-		if !containsSubstr(str, tc.contains) {
-			t.Errorf("expected String() to contain %q, got %q", tc.contains, str)
-		}
 	}
 }

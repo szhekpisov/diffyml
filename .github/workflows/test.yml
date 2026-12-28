@@ -122,7 +122,7 @@ jobs:
 
       - name: Run fuzz tests
         run: |
-          for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder FuzzDocumentParser; do
+          for target in FuzzCompare FuzzCompareWithOptions FuzzParseWithOrder; do
             echo "=== Fuzzing $target for 30s ==="
             go test -fuzz="^${target}$" -fuzztime=30s -run='^$' ./pkg/diffyml/
           done

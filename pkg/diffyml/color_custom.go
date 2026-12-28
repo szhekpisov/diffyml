@@ -69,11 +69,8 @@ func (p *CustomColorPalette) colorForRole(role ColorRole) *CustomColor {
 	}
 }
 
-// ColorCode returns the ANSI escape string for a color role.
-// DefaultCustomColorPalette is constructed to mirror the built-in
-// DetailedColorCode / ContextColorCode / DocNameColorCode values exactly,
-// so for default roles we render straight from the palette's R/G/B/ANSICode
-// fields. TestCustomColorPalette_ColorCode_Default pins this equivalence.
+// ColorCode returns the ANSI escape string for a color role, using 24-bit
+// true color when useTrueColor is true or the 8-color ANSI fallback otherwise.
 func (p *CustomColorPalette) ColorCode(role ColorRole, useTrueColor bool) string {
 	c := p.colorForRole(role)
 	if useTrueColor {

@@ -33,24 +33,6 @@ func (m *mockHTTPDoer) Do(req *http.Request) (*http.Response, error) {
 	}, nil
 }
 
-// --- ExitResult.String(): nil error and unknown exit code ---
-
-func TestExitResult_String_ErrorNilErr(t *testing.T) {
-	result := NewExitResult(ExitCodeError, nil)
-	got := result.String()
-	if !strings.Contains(got, "unknown error") {
-		t.Errorf("expected 'unknown error', got %q", got)
-	}
-}
-
-func TestExitResult_String_UnknownCode(t *testing.T) {
-	result := NewExitResult(99, nil)
-	got := result.String()
-	if !strings.Contains(got, "unknown exit code") || !strings.Contains(got, "99") {
-		t.Errorf("expected 'unknown exit code: 99', got %q", got)
-	}
-}
-
 // --- runDirectory: real filesystem paths ---
 
 func TestRunDirectory_RealFilesystem(t *testing.T) {
@@ -248,7 +230,7 @@ func TestSummarize_ServerError502(t *testing.T) {
 		statusCode: 502,
 		body:       `{"type":"error","error":{"type":"api_error","message":"bad gateway"}}`,
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
@@ -528,7 +510,7 @@ func TestSummarize_InvalidResponseBody(t *testing.T) {
 		statusCode: 200,
 		body:       "not json at all",
 	}
-	s := NewSummarizerWithClient("test-model", "test-key", mock)
+	s := newSummarizerWithClient("test-model", "test-key", mock)
 
 	groups := []diffyml.DiffGroup{
 		{FilePath: "f.yaml", Diffs: []diffyml.Difference{{Path: diffyml.DiffPath{"a"}, Type: diffyml.DiffAdded, To: "v"}}},
@@ -638,5 +620,31 @@ func TestRunDirectory_NeatExplain(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "neat: filtered 2 diffs across 1 patterns") {
 		t.Errorf("expected aggregated neat-explain output on stderr, got: %q", stderr.String())
+	}
+}
+
+func TestParseArgs_InvalidColorPalette(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("DIFFYML_COLOR_ADDED", "not-a-color")
+
+	cfg := NewCLIConfig()
+	err := cfg.ParseArgs([]string{"a.yaml", "b.yaml"})
+	if err == nil {
+		t.Fatal("expected error for invalid DIFFYML_COLOR_ADDED")
+	}
+}
+
+func TestFindConfigFile_StatError(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Symlink(".diffyml.yml", ".diffyml.yml"); err != nil {
+		t.Fatalf("failed to create circular symlink: %v", err)
+	}
+
+	_, err := findConfigFile("")
+	if err == nil {
+		t.Fatal("expected stat error for circular .diffyml.yml symlink")
+	}
+	if os.IsNotExist(err) {
+		t.Fatalf("expected non-NotExist stat error, got: %v", err)
 	}
 }

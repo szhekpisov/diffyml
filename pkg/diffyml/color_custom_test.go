@@ -147,23 +147,34 @@ func TestNearestANSI(t *testing.T) {
 func TestCustomColorPalette_ColorCode_Default(t *testing.T) {
 	p := DefaultCustomColorPalette()
 
-	// Default palette should produce same results as existing functions
-	if got, want := p.ColorCode(ColorRoleAdded, false), DetailedColorCode(DiffAdded, false); got != want {
+	if got, want := p.ColorCode(ColorRoleAdded, false), colorGreen; got != want {
 		t.Errorf("Added 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleAdded, true), DetailedColorCode(DiffAdded, true); got != want {
+	if got, want := p.ColorCode(ColorRoleAdded, true), TrueColorCode(DetailedGreenR, DetailedGreenG, DetailedGreenB); got != want {
 		t.Errorf("Added TrueColor: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleRemoved, false), DetailedColorCode(DiffRemoved, false); got != want {
+	if got, want := p.ColorCode(ColorRoleRemoved, false), colorRed; got != want {
 		t.Errorf("Removed 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleModified, true), DetailedColorCode(DiffModified, true); got != want {
+	if got, want := p.ColorCode(ColorRoleRemoved, true), TrueColorCode(DetailedRedR, DetailedRedG, DetailedRedB); got != want {
+		t.Errorf("Removed TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.ColorCode(ColorRoleModified, false), colorYellow; got != want {
+		t.Errorf("Modified 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.ColorCode(ColorRoleModified, true), TrueColorCode(DetailedYellowR, DetailedYellowG, DetailedYellowB); got != want {
 		t.Errorf("Modified TrueColor: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleContext, false), ContextColorCode(false); got != want {
+	if got, want := p.ColorCode(ColorRoleContext, false), colorGray; got != want {
 		t.Errorf("Context 8-color: got %q, want %q", got, want)
 	}
-	if got, want := p.ColorCode(ColorRoleDocName, true), DocNameColorCode(true); got != want {
+	if got, want := p.ColorCode(ColorRoleContext, true), TrueColorCode(DetailedGrayR, DetailedGrayG, DetailedGrayB); got != want {
+		t.Errorf("Context TrueColor: got %q, want %q", got, want)
+	}
+	if got, want := p.ColorCode(ColorRoleDocName, false), colorCyan; got != want {
+		t.Errorf("DocName 8-color: got %q, want %q", got, want)
+	}
+	if got, want := p.ColorCode(ColorRoleDocName, true), TrueColorCode(DetailedDocNameR, DetailedDocNameG, DetailedDocNameB); got != want {
 		t.Errorf("DocName TrueColor: got %q, want %q", got, want)
 	}
 }
@@ -187,7 +198,7 @@ func TestCustomColorPalette_ColorCode_Custom(t *testing.T) {
 
 	// Non-custom role still uses defaults
 	got = p.ColorCode(ColorRoleRemoved, false)
-	want = DetailedColorCode(DiffRemoved, false)
+	want = colorRed
 	if got != want {
 		t.Errorf("Default Removed: got %q, want %q", got, want)
 	}

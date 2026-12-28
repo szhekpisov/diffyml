@@ -54,9 +54,27 @@ func TestGetIdentifierNode_EquivalenceCorpus(t *testing.T) {
 	}
 }
 
+// canMatchByIdentifierFromAny mirrors the reference any-based list matching
+// decision on materialized slices for equivalence testing against
+// canMatchByIdentifierNodes.
+func canMatchByIdentifierFromAny(list []any, additionalIdentifiers []string) bool {
+	hasIdentifier := false
+	for _, item := range list {
+		switch item.(type) {
+		case *OrderedMap, map[string]any:
+		default:
+			return false
+		}
+		if isComparableIdentifier(identifierFromMap(item, additionalIdentifiers)) {
+			hasIdentifier = true
+		}
+	}
+	return hasIdentifier
+}
+
 // TestCanMatchByIdentifierNodes_EquivalenceCorpus pins the same equivalence
-// for the list-level "can match by identifier" decision against the public
-// CanMatchByIdentifierWithAdditional API. Every SequenceNode in the corpus is
+// for the list-level "can match by identifier" decision against
+// canMatchByIdentifierFromAny. Every SequenceNode in the corpus is
 // checked under the same two opts profiles.
 func TestCanMatchByIdentifierNodes_EquivalenceCorpus(t *testing.T) {
 	files := collectFixtureYAMLs(t)
@@ -88,7 +106,7 @@ func TestCanMatchByIdentifierNodes_EquivalenceCorpus(t *testing.T) {
 						// nodes; defensive check, not a real branch.
 						continue
 					}
-					want := CanMatchByIdentifierWithAdditional(materialized, additional)
+					want := canMatchByIdentifierFromAny(materialized, additional)
 					if got != want {
 						t.Errorf("%s: canMatchByIdentifierNodes mismatch with opts=%v\n  got:  %v\n  want: %v\n  list: %#v", f, opts, got, want, materialized)
 					}

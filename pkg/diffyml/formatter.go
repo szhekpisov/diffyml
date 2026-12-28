@@ -127,17 +127,6 @@ func FormatterByName(name string) (Formatter, error) {
 // This was previously named HumanFormatter - preserved for backward compatibility with the compact output style.
 type CompactFormatter struct{}
 
-// FormatSingle renders a single difference in compact format.
-func (f *CompactFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	if opts == nil {
-		opts = DefaultFormatOptions()
-	}
-
-	var sb strings.Builder
-	f.formatDiff(&sb, diff, opts)
-	return sb.String()
-}
-
 // Format renders differences in compact single-line-per-change format.
 func (f *CompactFormatter) Format(diffs []Difference, opts *FormatOptions) string {
 	if opts == nil {
@@ -318,22 +307,6 @@ func formatValue(val any) string {
 // BriefFormatter renders a concise summary of changes.
 type BriefFormatter struct{}
 
-// FormatSingle renders a single difference as a brief line.
-func (f *BriefFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	switch diff.Type {
-	case DiffAdded:
-		return fmt.Sprintf("+ %s\n", diff.Path)
-	case DiffRemoved:
-		return fmt.Sprintf("- %s\n", diff.Path)
-	case DiffModified:
-		return fmt.Sprintf("± %s\n", diff.Path)
-	case DiffUnchanged:
-		return fmt.Sprintf("= %s\n", diff.Path)
-	default: // DiffOrderChanged
-		return fmt.Sprintf("⇆ %s\n", diff.Path)
-	}
-}
-
 // Format renders a brief summary of differences.
 func (f *BriefFormatter) Format(diffs []Difference, opts *FormatOptions) string {
 	if len(diffs) == 0 {
@@ -421,14 +394,6 @@ func diffDescription(diff Difference) string {
 // gitHubAnnotationLimit is the maximum number of annotations per command type
 // per step, as enforced by GitHub Actions.
 const gitHubAnnotationLimit = 10
-
-// FormatSingle renders a single difference in GitHub Actions format.
-func (f *GitHubFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	cmd, title := gitHubCommand(diff.Type)
-	var sb strings.Builder
-	gitHubWriteCommand(&sb, cmd, title, githubDiffDescription(diff, opts), "")
-	return sb.String()
-}
 
 // Format renders differences in GitHub Actions format.
 // When opts.FilePath is non-empty: ::<cmd> file=<path>,title=<title>::<message>
@@ -638,12 +603,6 @@ func formatGitLabIssues(issues []gitLabIssue) string {
 	return sb.String()
 }
 
-// FormatSingle renders a single difference in GitLab CI JSON format (without array wrapper).
-func (f *GitLabFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	desc := diffDescription(diff)
-	return newGitLabIssue(diff, desc, "", desc, diff.Path.String()).formatJSON() + "\n"
-}
-
 // Format renders differences in GitLab CI format.
 func (f *GitLabFormatter) Format(diffs []Difference, opts *FormatOptions) string {
 	if opts == nil {
@@ -767,19 +726,6 @@ func buildJSONDiff(diff Difference, opts *FormatOptions) jsonDiff {
 		DocumentIndex: diff.DocumentIndex,
 		DocumentName:  diff.DocumentName,
 	}
-}
-
-// FormatSingle renders a single difference as a JSON object (without array wrapper).
-func (f *JSONFormatter) FormatSingle(diff Difference, opts *FormatOptions) string {
-	if opts == nil {
-		opts = DefaultFormatOptions()
-	}
-	d := buildJSONDiff(diff, opts)
-	out, err := json.Marshal(d)
-	if err != nil {
-		return "{}\n"
-	}
-	return string(out) + "\n"
 }
 
 // jsonMarshalIndent marshals v as indented JSON, returning "[]" on error.
@@ -945,7 +891,7 @@ func buildJSONPatchOp(diff Difference) any {
 }
 
 const (
-	patchPhaseDefault     = iota // replace & map-key ops (run on original indices)
+	_                     = iota // replace & map-key ops (phase 0, default zero value)
 	patchPhaseArrayRemove        // array-element removals (run descending by depth & index)
 	patchPhaseArrayAdd           // array-element additions (run after removals)
 )

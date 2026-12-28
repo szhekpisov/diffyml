@@ -153,7 +153,7 @@ func TestIsTerminal_NonCharDevice(t *testing.T) {
 }
 
 func TestTrueColorCode_ClampsBlueAbove255(t *testing.T) {
-	// Pins the `b = clamp(b, 0, 255)` assignment in TrueColorCode at color.go:156.
+	// Pins the `b = clamp(b, 0, 255)` assignment in TrueColorCode.
 	// Without clamping, the formatted string would contain "300" for b.
 	got := TrueColorCode(0, 0, 300)
 	want := TrueColorCode(0, 0, 255)
@@ -162,26 +162,19 @@ func TestTrueColorCode_ClampsBlueAbove255(t *testing.T) {
 	}
 }
 
-func TestDetailedColorCode_UnknownType(t *testing.T) {
-	// Exercise the fallback return "" for an unknown diff type in 8-color mode.
-	code := DetailedColorCode(DiffType(99), false)
-	if code != "" {
-		t.Errorf("expected empty string for unknown diff type, got %q", code)
+func TestColorResetConstant(t *testing.T) {
+	if colorReset != "\033[0m" {
+		t.Errorf("expected ANSI reset code, got %q", colorReset)
 	}
 }
 
-func TestColorReset(t *testing.T) {
-	if ColorReset() != "\033[0m" {
-		t.Errorf("expected ANSI reset code, got %q", ColorReset())
-	}
-}
-
-func TestDocNameColorCode(t *testing.T) {
-	tc := DocNameColorCode(true)
+func TestDefaultPalette_DocNameColorCode(t *testing.T) {
+	p := DefaultCustomColorPalette()
+	tc := p.ColorCode(ColorRoleDocName, true)
 	if tc != TrueColorCode(DetailedDocNameR, DetailedDocNameG, DetailedDocNameB) {
 		t.Errorf("true color mismatch: got %q", tc)
 	}
-	fc := DocNameColorCode(false)
+	fc := p.ColorCode(ColorRoleDocName, false)
 	if fc != "\033[36m" {
 		t.Errorf("8-color fallback mismatch: got %q", fc)
 	}

@@ -3,8 +3,8 @@
 // Extracts list-item identifiers directly from *yaml.Node trees so the
 // comparator can decide identifier-based matching without materialising every
 // list item. The contract pinned by TestGetIdentifierNode_EquivalenceCorpus is
-// equivalence with identifierFromMap / CanMatchByIdentifierWithAdditional
-// for every MappingNode/SequenceNode reachable from a parsed tree.
+// equivalence with identifierFromMap for every MappingNode/SequenceNode
+// reachable from a parsed tree.
 package diffyml
 
 import (
@@ -58,8 +58,7 @@ func canMatchByIdentifierNodes(items []*yaml.Node, opts *Options) bool {
 			return false
 		}
 		if item.Kind != yaml.MappingNode {
-			// Non-mapping item disqualifies identifier matching outright,
-			// matching CanMatchByIdentifierWithAdditional's behavior.
+			// Non-mapping item disqualifies identifier matching outright.
 			return false
 		}
 		id := getIdentifierNode(item, opts)

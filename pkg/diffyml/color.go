@@ -157,57 +157,6 @@ func TrueColorCode(r, g, b int) string {
 	return fmt.Sprintf("\033[38;2;%d;%d;%dm", r, g, b)
 }
 
-// DetailedColorCode returns the appropriate color code for a diff type.
-// Uses the detailed palette when useTrueColor is true,
-// otherwise falls back to standard 8-color ANSI codes.
-func DetailedColorCode(diffType DiffType, useTrueColor bool) string {
-	if useTrueColor {
-		switch diffType {
-		case DiffAdded:
-			return TrueColorCode(DetailedGreenR, DetailedGreenG, DetailedGreenB)
-		case DiffRemoved:
-			return TrueColorCode(DetailedRedR, DetailedRedG, DetailedRedB)
-		case DiffModified, DiffOrderChanged:
-			return TrueColorCode(DetailedYellowR, DetailedYellowG, DetailedYellowB)
-		}
-	}
-	// Fallback to 8-color ANSI
-	switch diffType {
-	case DiffAdded:
-		return colorGreen
-	case DiffRemoved:
-		return colorRed
-	case DiffModified, DiffOrderChanged:
-		return colorYellow
-	}
-	return ""
-}
-
-// DocNameColorCode returns the color code for document identifier labels.
-// Uses light steel blue when useTrueColor is true,
-// otherwise falls back to cyan ANSI code.
-func DocNameColorCode(useTrueColor bool) string {
-	if useTrueColor {
-		return TrueColorCode(DetailedDocNameR, DetailedDocNameG, DetailedDocNameB)
-	}
-	return colorCyan
-}
-
-// ContextColorCode returns gray color for context lines.
-// Uses the detailed gray RGB value when useTrueColor is true,
-// otherwise uses bright black (gray) ANSI code.
-func ContextColorCode(useTrueColor bool) string {
-	if useTrueColor {
-		return TrueColorCode(DetailedGrayR, DetailedGrayG, DetailedGrayB)
-	}
-	return colorGray
-}
-
-// ColorReset returns the ANSI reset code to clear all formatting.
-func ColorReset() string {
-	return colorReset
-}
-
 // colorStart returns the ANSI color code if color is enabled, empty string otherwise.
 func colorStart(opts *FormatOptions, code string) string {
 	if opts.Color {

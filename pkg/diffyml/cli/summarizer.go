@@ -43,20 +43,11 @@ type Summarizer struct {
 // If model is empty, defaults to claude-haiku-4-5-20251001.
 // Reads ANTHROPIC_API_KEY from the environment.
 func NewSummarizer(model string) *Summarizer {
-	if model == "" {
-		model = defaultModel
-	}
-	return &Summarizer{
-		client: &http.Client{},
-		apiKey: os.Getenv("ANTHROPIC_API_KEY"),
-		model:  model,
-		apiURL: anthropicAPIURL,
-	}
+	return newSummarizerWithClient(model, os.Getenv("ANTHROPIC_API_KEY"), &http.Client{})
 }
 
-// NewSummarizerWithClient creates a summarizer with an injected httpDoer.
-// Used in tests to supply a mock HTTP client.
-func NewSummarizerWithClient(model string, apiKey string, client httpDoer) *Summarizer {
+// newSummarizerWithClient creates a summarizer with an injected httpDoer.
+func newSummarizerWithClient(model string, apiKey string, client httpDoer) *Summarizer {
 	if model == "" {
 		model = defaultModel
 	}
@@ -112,10 +103,8 @@ func (s *Summarizer) Summarize(ctx context.Context, groups []diffyml.DiffGroup) 
 		Messages:  []messageParam{{Role: "user", Content: prompt}},
 	}
 
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal request: %w", err)
-	}
+	// messagesRequest contains only strings, int, and a slice of string structs, so json.Marshal cannot fail.
+	body, _ := json.Marshal(reqBody)
 
 	// Check context before making the request
 	if ctxErr := ctx.Err(); ctxErr != nil {

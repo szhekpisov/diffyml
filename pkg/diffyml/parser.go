@@ -1,75 +1,17 @@
 // parser.go - YAML parsing wrapper.
 //
-// Wraps go.yaml.in/yaml/v3 to parse YAML content into Go any values.
+// Wraps go.yaml.in/yaml/v3 to parse YAML content into per-document *yaml.Node trees.
 // Handles multi-document YAML files (--- separators).
-// Key types: ParseError (with line/column info), DocumentParser (streaming).
+// Key types: ParseError (with line/column info).
 package diffyml
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
-
-// DocumentParser allows incremental parsing of multi-document YAML.
-// Documents are parsed one at a time to reduce peak memory usage.
-type DocumentParser struct {
-	decoder *yaml.Decoder
-	docNum  int
-	done    bool
-}
-
-// NewDocumentParser creates a parser that reads documents incrementally.
-func NewDocumentParser(content []byte) *DocumentParser {
-	return &DocumentParser{
-		decoder: yaml.NewDecoder(bytes.NewReader(content)),
-		docNum:  0,
-		done:    false,
-	}
-}
-
-// Next returns the next document, or io.EOF when no more documents.
-// The returned document can be nil (for empty YAML documents).
-// After Next returns io.EOF, subsequent calls will also return io.EOF.
-func (p *DocumentParser) Next() (any, error) {
-	// gomutants:disable-next-line BRANCH_IF reason="defensive guard; yaml.Decoder.Decode returns io.EOF idempotently after exhaustion, so the same final return path is reached either way"
-	if p.done {
-		return nil, io.EOF
-	}
-
-	var doc any
-	err := p.decoder.Decode(&doc)
-	if errors.Is(err, io.EOF) {
-		p.done = true
-		// If we haven't parsed any documents, return one nil document
-		if p.docNum == 0 {
-			p.docNum++
-			return nil, nil
-		}
-		return nil, io.EOF
-	}
-	if err != nil {
-		return nil, wrapParseError(err)
-	}
-
-	p.docNum++
-	return doc, nil
-}
-
-// DocumentCount returns the number of documents parsed so far.
-func (p *DocumentParser) DocumentCount() int {
-	return p.docNum
-}
-
-// Done returns true if all documents have been parsed.
-func (p *DocumentParser) Done() bool {
-	return p.done
-}
 
 // ParseError represents a YAML parsing error with location information.
 type ParseError struct {

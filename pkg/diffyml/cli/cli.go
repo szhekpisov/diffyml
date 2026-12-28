@@ -641,33 +641,6 @@ func NewExitResult(code int, err error) *ExitResult {
 	}
 }
 
-// IsSuccess returns true if the execution was successful (code 0).
-func (r *ExitResult) IsSuccess() bool {
-	return r.Code == ExitCodeSuccess
-}
-
-// HasDifferences returns true if differences were detected (code 1).
-func (r *ExitResult) HasDifferences() bool {
-	return r.Code == ExitCodeDifferences
-}
-
-// String returns a human-readable description of the result.
-func (r *ExitResult) String() string {
-	switch r.Code {
-	case ExitCodeSuccess:
-		return "success: no differences found"
-	case ExitCodeDifferences:
-		return "differences detected"
-	case ExitCodeError:
-		if r.Err != nil {
-			return fmt.Sprintf("error: %v", r.Err)
-		}
-		return "error: unknown error"
-	default:
-		return fmt.Sprintf("unknown exit code: %d", r.Code)
-	}
-}
-
 // RunConfig holds runtime configuration for the Run function.
 type RunConfig struct {
 	// Stdout is the writer for standard output.

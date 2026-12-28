@@ -453,7 +453,7 @@ func TestGithubDiffDescription_DocumentName(t *testing.T) {
 	}
 }
 
-func TestGitHubFormatter_FormatSingleMultiline(t *testing.T) {
+func TestGitHubFormatter_FormatMultiline(t *testing.T) {
 	f := &GitHubFormatter{}
 	diff := Difference{
 		Path: DiffPath{"data", "script"},
@@ -462,7 +462,7 @@ func TestGitHubFormatter_FormatSingleMultiline(t *testing.T) {
 		To:   buildMultiline(20, 10, "new value"),
 	}
 
-	msg := githubMessage(t, f.FormatSingle(diff, DefaultFormatOptions()))
+	msg := githubMessage(t, f.Format([]Difference{diff}, DefaultFormatOptions()))
 	if !strings.Contains(msg, "%0A") {
 		t.Errorf("expected encoded line breaks, got: %s", msg)
 	}

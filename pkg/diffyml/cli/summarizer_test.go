@@ -81,7 +81,7 @@ func TestBuildPrompt_MultipleFiles(t *testing.T) {
 func TestBuildPrompt_Truncation(t *testing.T) {
 	// Create enough diffs to exceed ~8000 chars
 	var diffs []diffyml.Difference
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		diffs = append(diffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("very.long.path.segment.", 5)+"key", ".")),
 			Type: diffyml.DiffModified,
@@ -384,7 +384,7 @@ func TestSummarize_ServerError500_IncludesMessage(t *testing.T) {
 
 func TestBuildPrompt_SingleOversizedGroup(t *testing.T) {
 	var diffs []diffyml.Difference
-	for i := 0; i < 500; i++ {
+	for range 500 {
 		diffs = append(diffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("very.long.path.", 10)+"key", ".")),
 			Type: diffyml.DiffModified,
@@ -416,7 +416,7 @@ func TestBuildPrompt_SingleOversizedGroup(t *testing.T) {
 func TestBuildPrompt_TruncationRemainingCount(t *testing.T) {
 	// summarizer.go:220 — remaining file count must be correct
 	var bigDiffs []diffyml.Difference
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		bigDiffs = append(bigDiffs, diffyml.Difference{
 			Path: diffyml.DiffPath(strings.Split(strings.Repeat("path.", 10)+"key", ".")),
 			Type: diffyml.DiffModified,

@@ -18,7 +18,7 @@ import (
 func generateServiceList(n int) []byte {
 	var b strings.Builder
 	b.WriteString("services:\n")
-	for i := 0; i < n; i++ {
+	for i := range n {
 		fmt.Fprintf(&b, "- name: service-%03d\n", i)
 		fmt.Fprintf(&b, "  version: 1.0.%d\n", i%10)
 		fmt.Fprintf(&b, "  replicas: %d\n", 1+(i%5))
@@ -42,10 +42,7 @@ func generateServiceListModified(n int) []byte {
 	b.WriteString("services:\n")
 	// Skip first 2 services (removed), add the rest with modifications
 	removed := 2
-	added := n / 10
-	if added < 1 {
-		added = 1
-	}
+	added := max(n/10, 1)
 	for i := removed; i < n; i++ {
 		fmt.Fprintf(&b, "- name: service-%03d\n", i)
 		if i%5 == 0 {
@@ -90,7 +87,7 @@ func generateServiceListModified(n int) []byte {
 // generateK8sMultiDoc generates multi-document YAML with n K8s Deployments.
 func generateK8sMultiDoc(n int) []byte {
 	var b strings.Builder
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			b.WriteString("---\n")
 		}
@@ -131,7 +128,7 @@ func generateK8sMultiDoc(n int) []byte {
 // generateK8sMultiDocModified generates a modified variant of K8s multi-doc YAML.
 func generateK8sMultiDocModified(n int) []byte {
 	var b strings.Builder
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if i > 0 {
 			b.WriteString("---\n")
 		}
@@ -192,7 +189,7 @@ func generateK8sMultiDocModified(n int) []byte {
 func buildMappingNode(n int) *yaml.Node {
 	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	m.Content = make([]*yaml.Node, 0, 2*n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		m.Content = append(
 			m.Content,
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("key-%04d", i)},
@@ -206,7 +203,7 @@ func buildMappingNode(n int) *yaml.Node {
 func buildMappingNodeModified(n int) *yaml.Node {
 	m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	m.Content = make([]*yaml.Node, 0, 2*n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		val := fmt.Sprintf("value-%d", i)
 		if i%5 == 0 {
 			val = fmt.Sprintf("modified-value-%d", i)
@@ -239,7 +236,7 @@ func serviceItemNode(name, version string, replicas int) *yaml.Node {
 func buildServiceSequenceNode(n int) *yaml.Node {
 	s := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	s.Content = make([]*yaml.Node, 0, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		s.Content = append(s.Content, serviceItemNode(
 			fmt.Sprintf("service-%03d", i),
 			fmt.Sprintf("1.0.%d", i%10),
@@ -252,10 +249,7 @@ func buildServiceSequenceNode(n int) *yaml.Node {
 // buildServiceSequenceNodeModified mirrors buildServiceListModified.
 func buildServiceSequenceNodeModified(n int) *yaml.Node {
 	removed := 2
-	added := n / 10
-	if added < 1 {
-		added = 1
-	}
+	added := max(n/10, 1)
 	s := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	s.Content = make([]*yaml.Node, 0, n-removed+added)
 	for i := removed; i < n; i++ {
@@ -275,7 +269,7 @@ func buildServiceSequenceNodeModified(n int) *yaml.Node {
 func buildScalarSequenceNode(n int) *yaml.Node {
 	s := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	s.Content = make([]*yaml.Node, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		s.Content[i] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: fmt.Sprintf("item-%d", i)}
 	}
 	return s
@@ -367,8 +361,7 @@ func BenchmarkCompare(b *testing.B) {
 func BenchmarkCompare_Identical(b *testing.B) {
 	data := generateServiceList(50)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, err := Compare(data, data, nil)
 		if err != nil {
 			b.Fatal(err)
@@ -387,8 +380,7 @@ func BenchmarkCompare_PerfTestData(b *testing.B) {
 	}
 
 	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, err := Compare(from, to, nil)
 		if err != nil {
 			b.Fatal(err)
@@ -612,7 +604,7 @@ func BenchmarkSortDiffsWithOrder(b *testing.B) {
 	makeDiffs := func(n int) ([]Difference, map[string]int) {
 		diffs := make([]Difference, n)
 		pathOrder := make(map[string]int)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			pathStr := fmt.Sprintf("root.section-%03d.key-%03d", i%10, i)
 			diffs[i] = Difference{
 				Path: DiffPath{"root", fmt.Sprintf("section-%03d", i%10), fmt.Sprintf("key-%03d", i)},

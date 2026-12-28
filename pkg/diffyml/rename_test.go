@@ -281,7 +281,7 @@ func TestDetectRenames_ExceedsLimit(t *testing.T) {
 	to := make([]*yaml.Node, 51)
 	unmatchedFrom := make([]int, 51)
 	unmatchedTo := make([]int, 51)
-	for i := 0; i < 51; i++ {
+	for i := range 51 {
 		from[i] = mkMinK8sDocNode(fmt.Sprintf("from-%d", i))
 		to[i] = mkMinK8sDocNode(fmt.Sprintf("to-%d", i))
 		unmatchedFrom[i] = i
@@ -521,7 +521,7 @@ func TestDetectRenames_ExactlyAtLimit(t *testing.T) {
 	to := make([]*yaml.Node, 50)
 	unmatchedFrom := make([]int, 50)
 	unmatchedTo := make([]int, 50)
-	for i := 0; i < 50; i++ {
+	for i := range 50 {
 		from[i] = mkMinK8sDocNode(fmt.Sprintf("config-%d", i))
 		to[i] = mkMinK8sDocNode(fmt.Sprintf("config-%d", i))
 		unmatchedFrom[i] = i
@@ -542,12 +542,12 @@ func TestDetectRenames_AsymmetricLimitFromSmall(t *testing.T) {
 	from := make([]*yaml.Node, 1)
 	to := make([]*yaml.Node, 51)
 	from[0] = mkMinK8sDocNode("from-0")
-	for i := 0; i < 51; i++ {
+	for i := range 51 {
 		to[i] = mkMinK8sDocNode(fmt.Sprintf("to-%d", i))
 	}
 
 	unmatchedTo := make([]int, 51)
-	for i := 0; i < 51; i++ {
+	for i := range 51 {
 		unmatchedTo[i] = i
 	}
 
@@ -652,7 +652,7 @@ func TestDetectRenames_SizeRatioBypassGuard(t *testing.T) {
 	for _, k := range []string{"k1", "k2", "k3", "k4", "k5"} {
 		dataMap.Content = append(dataMap.Content, mkScalarNode(k), mkScalarNode("value"))
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		key := fmt.Sprintf("long%d", i)
 		dataMap.Content = append(dataMap.Content, mkScalarNode(key), mkScalarNode(strings.Repeat("x", 300)))
 	}
@@ -696,7 +696,7 @@ func TestDetectRenames_SortTiebreaker_LargeInput(t *testing.T) {
 	unmatchedTo := make([]int, n)
 
 	sharedKeys := []string{"shared1", "shared2", "shared3", "shared4", "shared5"}
-	for i := 0; i < n; i++ {
+	for i := range n {
 		from[i] = mkK8sConfigMapNode(fmt.Sprintf("from-%d", i), sharedKeys)
 		to[i] = mkK8sConfigMapNode(fmt.Sprintf("to-%d", i), sharedKeys)
 		unmatchedFrom[i] = i
@@ -710,7 +710,7 @@ func TestDetectRenames_SortTiebreaker_LargeInput(t *testing.T) {
 		t.Fatalf("expected %d matches, got %d", n, len(matched))
 	}
 	// With ascending fromIdx/toIdx tiebreaker: from[i]→to[i]
-	for i := 0; i < n; i++ {
+	for i := range n {
 		if matched[i] != i {
 			t.Errorf("expected from[%d]→to[%d], got from[%d]→to[%d]", i, i, i, matched[i])
 		}
@@ -806,12 +806,12 @@ func TestNewSimilarityIndex_LeadingNewline(t *testing.T) {
 func TestBuildRenamePairs_ScoreJustBelowThreshold(t *testing.T) {
 	a := mkMappingNode()
 	b := mkMappingNode()
-	for i := 0; i < 13; i++ { // shared lines
+	for i := range 13 { // shared lines
 		k := fmt.Sprintf("shared%02d", i)
 		a.Content = append(a.Content, mkScalarNode(k), mkScalarNode("v"))
 		b.Content = append(b.Content, mkScalarNode(k), mkScalarNode("v"))
 	}
-	for i := 0; i < 9; i++ { // unique lines per side
+	for i := range 9 { // unique lines per side
 		ka, kb := fmt.Sprintf("aonly%02d", i), fmt.Sprintf("bonly%02d", i)
 		a.Content = append(a.Content, mkScalarNode(ka), mkScalarNode("v"))
 		b.Content = append(b.Content, mkScalarNode(kb), mkScalarNode("v"))

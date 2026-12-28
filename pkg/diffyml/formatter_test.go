@@ -896,7 +896,7 @@ func TestGitHubFormatter_AnnotationLimitTruncation(t *testing.T) {
 
 	// Generate 13 warning diffs (DiffModified → ::warning)
 	var diffs []Difference
-	for i := 0; i < 13; i++ {
+	for i := range 13 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("key%d", i)},
 			Type: DiffModified,
@@ -914,7 +914,7 @@ func TestGitHubFormatter_AnnotationLimitTruncation(t *testing.T) {
 	}
 
 	// First 10 lines should be ::warning commands
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		if !strings.HasPrefix(lines[i], "::warning ") {
 			t.Errorf("line %d should be ::warning, got: %s", i, lines[i])
 		}
@@ -933,7 +933,7 @@ func TestGitHubFormatter_AnnotationLimitNotTriggered(t *testing.T) {
 
 	// Generate exactly 10 warning diffs — should not trigger summary
 	var diffs []Difference
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("key%d", i)},
 			Type: DiffModified,
@@ -961,14 +961,14 @@ func TestGitHubFormatter_AnnotationLimitMixedNotice(t *testing.T) {
 
 	// DiffAdded and DiffOrderChanged both map to ::notice — they share the budget
 	var diffs []Difference
-	for i := 0; i < 7; i++ {
+	for i := range 7 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("added%d", i)},
 			Type: DiffAdded,
 			To:   "val",
 		})
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		diffs = append(diffs, Difference{
 			Path: DiffPath{fmt.Sprintf("order%d", i)},
 			Type: DiffOrderChanged,
@@ -1007,13 +1007,13 @@ func TestGitHubFormatter_AnnotationLimitMultipleTypes(t *testing.T) {
 
 	// 12 notices (DiffAdded) + 11 warnings (DiffModified) + 3 errors (DiffRemoved)
 	var diffs []Difference
-	for i := 0; i < 12; i++ {
+	for i := range 12 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("a%d", i)}, Type: DiffAdded, To: "v"})
 	}
-	for i := 0; i < 11; i++ {
+	for i := range 11 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("m%d", i)}, Type: DiffModified, From: "o", To: "n"})
 	}
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		diffs = append(diffs, Difference{Path: DiffPath{fmt.Sprintf("r%d", i)}, Type: DiffRemoved, From: "v"})
 	}
 

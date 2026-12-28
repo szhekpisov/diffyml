@@ -210,13 +210,13 @@ func TestCompare_CyclicEqualCache_OrderIndependent(t *testing.T) {
 	// Case 1: ChrootListToDocuments with items: [*A, *X] vs [*X, *A] where A
 	// has child &X { back: *A } BEFORE its differing key `diff`.
 	buildDoc := func(order string, diffVal int) []byte {
-		return []byte(fmt.Sprintf(`defs:
+		return fmt.Appendf(nil, `defs:
   a: &A
     child: &X
       back: *A
     diff: %d
 items: %s
-`, diffVal, order))
+`, diffVal, order)
 	}
 
 	opts := &Options{Chroot: "items", ChrootListToDocuments: true}
@@ -249,7 +249,7 @@ items: %s
 	} {
 		t.Run("lowlink-3level/"+tc.name, func(t *testing.T) {
 			makeYAML := func(v int) []byte {
-				return []byte(fmt.Sprintf(`root:
+				return fmt.Appendf(nil, `root:
   a: &A
     b: &B
       c: &C
@@ -258,7 +258,7 @@ items: %s
         r: *B
     diff: %d
   extra: *B
-`, tc.cBody, v))
+`, tc.cBody, v)
 			}
 			diffs, err := compareWithTimeout(t, makeYAML(1), makeYAML(2), nil)
 			if err != nil {

@@ -238,8 +238,7 @@ func TestDetailedFormatter_MapContinuationKeyIndent(t *testing.T) {
 	result := f.Format(diffs, opts)
 
 	// The continuation key (no "- " prefix) should be at exactly 6 spaces (indent 4+2).
-	lines := strings.Split(result, "\n")
-	for _, line := range lines {
+	for line := range strings.SplitSeq(result, "\n") {
 		trimmed := strings.TrimLeft(line, " ")
 		if trimmed == "" {
 			continue
@@ -281,8 +280,7 @@ func TestDetailedFormatter_FirstKeyMultilineIndent(t *testing.T) {
 		t.Fatalf("expected multiline content in output, got:\n%s", result)
 	}
 	// Assert exact indentation: continuation lines must have exactly 8 spaces.
-	lines := strings.Split(result, "\n")
-	for _, line := range lines {
+	for line := range strings.SplitSeq(result, "\n") {
 		if strings.Contains(line, "line2") || strings.Contains(line, "line3") {
 			trimmed := strings.TrimLeft(line, " ")
 			indent := len(line) - len(trimmed)
@@ -690,8 +688,7 @@ func TestDetailedFormatter_RenderKeyValueYAML_ListIndent(t *testing.T) {
 	// "name" is first key → renderFirstKeyValueYAML at indent=4: "    - name: test"
 	// "items" is continuation key → renderKeyValueYAML at indent=4+2=6: "      items:"
 	// List items are rendered at indent+2=8 via renderListItems: "        - val1"
-	lines := strings.Split(result, "\n")
-	for _, line := range lines {
+	for line := range strings.SplitSeq(result, "\n") {
 		if strings.Contains(line, "- val1") || strings.Contains(line, "- val2") {
 			trimmed := strings.TrimLeft(line, " ")
 			indent := len(line) - len(trimmed)
@@ -722,8 +719,7 @@ func TestDetailedFormatter_RenderFirstKeyValueYAML_ListIndent(t *testing.T) {
 	// "commands" is the first key → renderFirstKeyValueYAML at indent=4.
 	// List items are rendered at indent+4=8 via renderListItems.
 	// Each list item line: "        - cmd1" (8 spaces + "- cmd1")
-	lines := strings.Split(result, "\n")
-	for _, line := range lines {
+	for line := range strings.SplitSeq(result, "\n") {
 		if strings.Contains(line, "- cmd1") || strings.Contains(line, "- cmd2") {
 			trimmed := strings.TrimLeft(line, " ")
 			indent := len(line) - len(trimmed)

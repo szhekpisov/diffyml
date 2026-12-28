@@ -219,3 +219,75 @@ func TestEntryPalette_NeutralFallback(t *testing.T) {
 		t.Errorf("expected neutral flat palette for DiffOrderChanged, got: %+v", p)
 	}
 }
+
+func TestDetailedColorConstants_ExactRGB(t *testing.T) {
+	p := DefaultCustomColorPalette()
+	tests := []struct {
+		name string
+		role colorRole
+		want string
+	}{
+		{"modified", colorRoleModified, "\033[38;2;199;196;63m"},
+		{"removed", colorRoleRemoved, "\033[38;2;185;49;27m"},
+		{"added", colorRoleAdded, "\033[38;2;88;191;56m"},
+		{"context", colorRoleContext, "\033[38;2;105;105;105m"},
+		{"docName", colorRoleDocName, "\033[38;2;176;196;222m"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := p.colorCode(tt.role, true); got != tt.want {
+				t.Errorf("colorCode(%v, true) = %q, want %q", tt.role, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEntryPalette_TrueColorExactCodes(t *testing.T) {
+	tests := []struct {
+		name     string
+		diffType DiffType
+		want     yamlColorPalette
+	}{
+		{
+			name:     "added",
+			diffType: DiffAdded,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;50;170;100m",
+				Scalar:         "\033[38;2;130;230;100m",
+				MultilineText:  "\033[38;2;140;200;95m",
+				Null:           "\033[38;2;100;155;115m",
+				EmptyStructure: "\033[38;2;80;135;95m",
+			},
+		},
+		{
+			name:     "removed",
+			diffType: DiffRemoved,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;210;80;70m",
+				Scalar:         "\033[38;2;245;140;110m",
+				MultilineText:  "\033[38;2;230;155;120m",
+				Null:           "\033[38;2;195;140;130m",
+				EmptyStructure: "\033[38;2;170;120;110m",
+			},
+		},
+		{
+			name:     "neutral",
+			diffType: DiffUnchanged,
+			want: yamlColorPalette{
+				Key:            styleBold + "\033[38;2;200;200;200m",
+				Scalar:         "\033[38;2;220;220;220m",
+				MultilineText:  "\033[38;2;210;210;210m",
+				Null:           "\033[38;2;180;180;180m",
+				EmptyStructure: "\033[38;2;170;170;170m",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := entryPalette(tt.diffType, true)
+			if *got != tt.want {
+				t.Errorf("entryPalette(%v, true) =\n  %+v\nwant:\n  %+v", tt.diffType, *got, tt.want)
+			}
+		})
+	}
+}

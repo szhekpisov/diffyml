@@ -818,16 +818,10 @@ func rfc6902OpName(dt DiffType) string {
 }
 
 // buildJSONPatchPath builds an RFC 6901 JSON Pointer path for a difference.
-// Multi-document diffs get the document index prepended as the first segment.
+// Multi-document diffs get the document index prepended as the first segment
+// via DiffPath.JSONPointerString, which strips [N] brackets to bare N.
 func buildJSONPatchPath(diff Difference) string {
-	path := diff.Path
-
-	// Prepend document index for multi-document YAML
-	if idx, rest, ok := path.docIndexPrefix(); ok {
-		return "/" + strconv.Itoa(idx) + rest.JSONPointerString()
-	}
-
-	return path.JSONPointerString()
+	return diff.Path.JSONPointerString()
 }
 
 // expandMapKeyDiff converts a parent-path map-key diff into a child-path diff.

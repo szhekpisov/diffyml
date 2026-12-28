@@ -60,6 +60,7 @@ func (f *DetailedFormatter) renderDocumentValue(sb *strings.Builder, val any, sy
 	pad := strings.Repeat(" ", indent)
 	whiteCode := colorWhite
 	if opts.TrueColor {
+		// gomutants:disable-next-line INTEGER_INCREMENT reason="trueColorCode clamps RGB channels to [0, 255], so 256 is equivalent to 255"
 		whiteCode = trueColorCode(255, 255, 255)
 	}
 	f.writeColoredLine(sb, pad+"---", whiteCode, opts)

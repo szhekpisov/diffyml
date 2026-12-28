@@ -286,6 +286,15 @@ func TestIsListEntryDiff_SingleCharPath(t *testing.T) {
 	}
 }
 
+func TestIsListEntryDiff_BareDocIndex(t *testing.T) {
+	// Bare document index [0] with a scalar value (no name/id identifier)
+	// must still be recognized as a list entry via isBareDocIndex().
+	diff := Difference{Path: DiffPath{"[0]"}, Type: DiffAdded, To: "scalar"}
+	if !isListEntryDiff(diff) {
+		t.Error("bare doc index [0] should be detected as list entry")
+	}
+}
+
 func TestSortDiffsWithOrder_ViaCompare(t *testing.T) {
 	// Integration test: ensures the full pipeline uses correct ordering.
 	// Exercises: extractPathOrder with prefix != "" (line 136),

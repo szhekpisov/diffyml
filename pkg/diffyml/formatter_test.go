@@ -1680,21 +1680,24 @@ func TestCompactFormatter_InlineColor(t *testing.T) {
 	opts.Color = true
 
 	diffs := []Difference{
-		{Path: DiffPath{"key", "a"}, Type: DiffAdded, To: "new"},
+		{Path: DiffPath{"key", "a"}, DocumentName: "doc1", Type: DiffAdded, To: "new"},
 		{Path: DiffPath{"key", "r"}, Type: DiffRemoved, From: "old"},
 		{Path: DiffPath{"key", "m"}, Type: DiffModified, From: "old", To: "new"},
 		{Path: DiffPath{"key", "o"}, Type: DiffOrderChanged},
 	}
 
 	output := f.Format(diffs, opts)
-	if !strings.Contains(output, colorGreen) {
-		t.Errorf("expected green color in output, got: %s", output)
+	wantSubstrs := []string{
+		colorYellow + "Found 4 difference(s)" + colorReset,
+		colorGreen + "+" + colorReset + " key.a " + colorCyan + "(doc1)" + colorReset + " : " + colorGreen + "new" + colorReset,
+		colorRed + "-" + colorReset + " key.r : " + colorRed + "old" + colorReset,
+		colorYellow + "±" + colorReset + " key.m : " + colorRed + "old" + colorReset + " → " + colorGreen + "new" + colorReset,
+		colorYellow + "⇆" + colorReset + " key.o (order changed)",
 	}
-	if !strings.Contains(output, colorRed) {
-		t.Errorf("expected red color in output, got: %s", output)
-	}
-	if !strings.Contains(output, colorYellow) {
-		t.Errorf("expected yellow color in output, got: %s", output)
+	for _, want := range wantSubstrs {
+		if !strings.Contains(output, want) {
+			t.Errorf("expected output to contain %q, got:\n%q", want, output)
+		}
 	}
 }
 
@@ -1711,13 +1714,20 @@ func TestCompactFormatter_InlineDiffBold(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	// Changed parts should be bold
+	// Changed parts should be bold on both from and to sides
 	if !strings.Contains(output, styleBold) {
 		t.Errorf("expected bold styling for changed inline diff segments, got: %q", output)
 	}
-	// Arrow separator should still be present
-	if !strings.Contains(output, " → ") {
-		t.Errorf("expected arrow separator, got: %q", output)
+	// Verify both sides around the arrow separator are rendered with their colors
+	before, after, ok := strings.Cut(output, " → ")
+	if !ok {
+		t.Fatalf("expected arrow separator, got: %q", output)
+	}
+	if !strings.Contains(before, colorRed) || !strings.Contains(before, "20") {
+		t.Errorf("expected removed inline diff segments before arrow, got: %q", before)
+	}
+	if !strings.Contains(after, colorGreen) || !strings.Contains(after, "21") {
+		t.Errorf("expected added inline diff segments after arrow, got: %q", after)
 	}
 }
 
@@ -1733,11 +1743,9 @@ func TestCompactFormatter_InlineDiffFallback(t *testing.T) {
 	}
 
 	output := f.Format(diffs, opts)
-	if !strings.Contains(output, "alpha") || !strings.Contains(output, "omega") {
-		t.Errorf("expected both values in fallback output, got: %q", output)
-	}
-	if !strings.Contains(output, " → ") {
-		t.Errorf("expected arrow separator, got: %q", output)
+	want := " : " + colorRed + "alpha" + colorReset + " → " + colorGreen + "omega" + colorReset
+	if !strings.Contains(output, want) {
+		t.Errorf("expected colored fallback output containing %q, got: %q", want, output)
 	}
 }
 
